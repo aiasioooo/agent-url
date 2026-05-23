@@ -248,9 +248,9 @@ Important invariants:
 - Writes must be explicitly enabled per mapping.
 - Query parameters must not change which mapping key is selected unless a future mapping type explicitly supports that behavior.
 
-## Current CLI
+## Current C# CLI
 
-The current Node implementation exposes:
+The C# implementation exposes:
 
 ```text
 aurl parse <ref>
@@ -260,4 +260,18 @@ aurl write <ref> --text <text>
 aurl write <ref> --stdin
 ```
 
-The CLI loads mappings from `aurl.config.mjs` or `aurl.config.js` in the current directory or a parent directory.
+The CLI loads mappings from `aurl.config.yaml` or `aurl.config.yml` in the current directory or a parent directory. Set `AURL_CONFIG` to load a specific file.
+
+Example YAML config:
+
+```yaml
+mappings:
+  - type: dir
+    path: docs
+    target: ./docs
+    read: true
+    write: true
+  - type: text
+    path: status
+    text: ready
+```
