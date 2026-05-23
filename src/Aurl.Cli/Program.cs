@@ -59,6 +59,13 @@ static async Task MainAsync(string[] args)
         return;
     }
 
+    if (command == "unmap")
+    {
+        var unmapArgs = ParseConfigOptions(rest);
+        PrintJson(await UnmapAsync(unmapArgs));
+        return;
+    }
+
     var commandArgs = ParseConfigOptions(rest);
     var config = await LoadCliConfigAsync(commandArgs.Options);
     var engine = new AurlEngine(config.Mappings);
@@ -69,13 +76,18 @@ static async Task MainAsync(string[] args)
     }
     else if (command == "read")
     {
-        Console.Write(await engine.ReadAsync(RequireRef(commandArgs.Args)));
+        var readArgs = ParseReadOptions(commandArgs.Args);
+        Console.Write(await engine.ReadAsync(readArgs.Reference, readArgs.Options));
     }
     else if (command == "write")
     {
         var reference = RequireRef(commandArgs.Args);
         var text = await ReadWriteTextAsync(commandArgs.Args.Skip(1).ToArray());
         PrintJson(await engine.WriteAsync(reference, text));
+    }
+    else if (command == "delete")
+    {
+        PrintJson(await engine.DeleteAsync(RequireRef(commandArgs.Args)));
     }
     else
     {
@@ -112,6 +124,86 @@ static async Task<string> ReadWriteTextAsync(string[] args)
     }
 
     throw new AurlException("unknown-option", $"unknown write option: {args[0]}");
+}
+
+static ReadCommandArgs ParseReadOptions(string[] args)
+{
+    var remaining = new List<string>();
+    var options = new AurlReadOptions();
+
+    for (var index = 0; index < args.Length; index++)
+    {
+        var value = args[index];
+        if (value == "--raw")
+        {
+            options.Raw = true;
+        }
+        else if (value == "--metadata")
+        {
+            options.IncludeMetadata = true;
+        }
+        else if (value == "--inline")
+        {
+            options.Inline = true;
+        }
+        else if (value == "--no-inline")
+        {
+            options.Inline = false;
+        }
+        else if (value is "--inline-max-chars" or "--inline-max-words" or "--max-inline" or "--max-thumbnails" or
+                 "--thumbnail-max-chars" or "--thumbnail-max-words" or "--max-inline-thumbnails")
+        {
+            if (index + 1 >= args.Length || !int.TryParse(args[index + 1], out var number) || number < 0)
+            {
+                throw new AurlException("invalid-input", $"{value} requires a non-negative integer");
+            }
+
+            ApplyReadNumberOption(options, value, number);
+            index++;
+        }
+        else if (value.StartsWith("-", StringComparison.Ordinal))
+        {
+            throw new AurlException("unknown-option", $"unknown read option: {value}");
+        }
+        else
+        {
+            remaining.Add(value);
+        }
+    }
+
+    return new ReadCommandArgs(RequireRef(remaining.ToArray()), options);
+}
+
+static void ApplyReadNumberOption(AurlReadOptions options, string name, int value)
+{
+    if (name == "--inline-max-chars")
+    {
+        options.InlineMaxChars = value;
+    }
+    else if (name == "--inline-max-words")
+    {
+        options.InlineMaxWords = value;
+    }
+    else if (name == "--max-inline")
+    {
+        options.MaxInline = value;
+    }
+    else if (name == "--thumbnail-max-chars")
+    {
+        options.ThumbnailMaxChars = value;
+    }
+    else if (name == "--thumbnail-max-words")
+    {
+        options.ThumbnailMaxWords = value;
+    }
+    else if (name == "--max-thumbnails")
+    {
+        options.MaxThumbnails = value;
+    }
+    else if (name == "--max-inline-thumbnails")
+    {
+        options.MaxInlineThumbnails = value;
+    }
 }
 
 static async Task<object> MapAsync(string[] args)
@@ -194,6 +286,37 @@ static async Task<object> MapAsync(string[] args)
         updated = existingIndex != -1
     };
 }
+
+static async Task<object> UnmapAsync(ParsedArgs args)
+{
+    var reference = AurlParser.Parse(RequireRef(args.Args));
+    var config = await LoadCliConfigAsync(args.Options);
+    var mappings = config.Mappings.ToList();
+    var existingIndex = mappings.FindIndex(mapping =>
+        string.Equals(mapping.Auth, reference.Auth, StringComparison.Ordinal) &&
+        string.Equals(AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty), reference.Path, StringComparison.Ordinal));
+
+    if (existingIndex == -1)
+    {
+        throw new AurlException("not-found", $"no exact mapping found for {reference.Href}");
+    }
+
+    var removed = mappings[existingIndex];
+    mappings.RemoveAt(existingIndex);
+    await AurlConfig.SaveAsync(config.Path, mappings);
+
+    return new
+    {
+        config = config.Path,
+        scope = FormatScope(args.Options.Scope),
+        href = reference.Href,
+        type = removed.Type,
+        path = reference.Path,
+        auth = reference.Auth,
+        removed = true
+    };
+}
+
 
 static string FormatScope(ConfigScope scope) => scope switch
 {
@@ -287,9 +410,11 @@ static void PrintHelp()
     Commands:
       parse     Parse an aidoc reference.
       explain   Explain how a reference resolves through mappings.
-      read      Read resolved content.
+      read      Read resolved content, processed by default.
       write     Write text to a resolved target.
+      delete    Delete resolved writable content.
       map       Add or update a local file or directory mapping.
+      unmap     Remove an exact mapping from config.
       help      Show help.
 
     Options:
@@ -326,9 +451,12 @@ static void PrintCommandHelp(string command)
     {
         Console.WriteLine("""
         Usage:
-          aurl read <ref> [--local|--config <path>]
+          aurl read <ref> [--raw] [--metadata] [--inline] [read limits] [--local|--config <path>]
 
         Read resolved content from a file, directory child, text mapping, or URL mapping.
+        Default output is processed: metadata is stripped and aidoc links are expanded.
+        --raw strips/parses only metadata and returns the body without link expansion.
+        --raw --metadata returns exact provider text.
         Uses the machine-global config by default.
         """);
     }
@@ -343,6 +471,18 @@ static void PrintCommandHelp(string command)
         Uses the machine-global config by default.
         """);
     }
+    else if (command == "delete")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl delete <ref> [--local|--config <path>]
+
+        Delete resolved writable content. File and directory-child references delete the resolved file.
+        Text mappings are cleared. URL mappings and exact directory roots are rejected.
+        The mapping itself is not removed.
+        Uses the machine-global config by default.
+        """);
+    }
     else if (command == "map")
     {
         Console.WriteLine("""
@@ -352,6 +492,16 @@ static void PrintCommandHelp(string command)
 
         Add or update a local/no-auth file or directory mapping in YAML config.
         Uses the machine-global config by default. Use --local for current-directory config.
+        """);
+    }
+    else if (command == "unmap")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl unmap <ref> [--local|--config <path>]
+
+        Remove an exact mapping from YAML config without deleting its target content.
+        Uses the machine-global config by default.
         """);
     }
     else if (command == "help" || IsHelpOption(command))
@@ -374,3 +524,5 @@ internal enum ConfigScope
 internal sealed record ConfigOptions(ConfigScope Scope, string? Path);
 
 internal sealed record ParsedArgs(string[] Args, ConfigOptions Options);
+
+internal sealed record ReadCommandArgs(string Reference, AurlReadOptions Options);

@@ -17,7 +17,16 @@ var tests = new (string Name, Func<Task> Run)[]
     ("content parser reads leading metadata block", ContentParserReadsLeadingMetadataBlock),
     ("content parser leaves content unchanged without metadata block", ContentParserLeavesContentUnchangedWithoutMetadataBlock),
     ("content parser rejects malformed metadata block", ContentParserRejectsMalformedMetadataBlock),
-    ("engine reads parsed content", EngineReadsParsedContent)
+    ("engine reads parsed content", EngineReadsParsedContent),
+    ("default read processes aidoc links", DefaultReadProcessesAidocLinks),
+    ("raw read processes only metadata", RawReadProcessesOnlyMetadata),
+    ("raw read with metadata returns provider text", RawReadWithMetadataReturnsProviderText),
+    ("invalid aidoc links are preserved while generated tags are removed", InvalidAidocLinksArePreservedWhileGeneratedTagsAreRemoved),
+    ("inline read embeds short linked content", InlineReadEmbedsShortLinkedContent),
+    ("default read limits thumbnails per output", DefaultReadLimitsThumbnailsPerOutput),
+    ("delete removes file and directory child content", DeleteRemovesFileAndDirectoryChildContent),
+    ("delete clears writable text content", DeleteClearsWritableTextContent),
+    ("delete rejects URL mappings and directory roots", DeleteRejectsUrlMappingsAndDirectoryRoots)
 };
 
 var failed = 0;
@@ -232,6 +241,153 @@ static async Task EngineReadsParsedContent()
     AssertEqual("Body", parsed.Content);
 }
 
+static async Task DefaultReadProcessesAidocLinks()
+{
+    var engine = new AurlEngine([
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "main",
+            Text = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\nSee aidoc:///child"
+        },
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "child",
+            Text = "<aidoc-metadata><thumbnail>one two three</thumbnail></aidoc-metadata>\nChild body"
+        }
+    ]);
+
+    var read = await engine.ReadAsync(":main");
+
+    AssertEqual("See <aidoc-link>aidoc:///child</aidoc-link><aidoc-thumbnail>one two three</aidoc-thumbnail>", read);
+}
+
+static async Task RawReadProcessesOnlyMetadata()
+{
+    var providerText = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\n" +
+        "See aidoc:///child<aidoc-inline>old</aidoc-inline>";
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = providerText }
+    ]);
+
+    var read = await engine.ReadAsync(":main", new AurlReadOptions { Raw = true });
+
+    AssertEqual("See aidoc:///child<aidoc-inline>old</aidoc-inline>", read);
+}
+
+static async Task RawReadWithMetadataReturnsProviderText()
+{
+    var providerText = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\nBody";
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = providerText }
+    ]);
+
+    var read = await engine.ReadAsync(":main", new AurlReadOptions { Raw = true, IncludeMetadata = true });
+
+    AssertEqual(providerText, read);
+}
+
+static async Task InvalidAidocLinksArePreservedWhileGeneratedTagsAreRemoved()
+{
+    var engine = new AurlEngine([
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "main",
+            Text = "A <aidoc-link>aidoc:///missing</aidoc-link><aidoc-thumbnail>old</aidoc-thumbnail> B"
+        }
+    ]);
+
+    var read = await engine.ReadAsync(":main");
+
+    AssertEqual("A <aidoc-link>aidoc:///missing</aidoc-link> B", read);
+}
+
+static async Task InlineReadEmbedsShortLinkedContent()
+{
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = "See <aidoc-link>aidoc:///child</aidoc-link>" },
+        new AurlMapping { Type = "text", Path = "child", Text = "Small child" }
+    ]);
+
+    var read = await engine.ReadAsync(":main", new AurlReadOptions { Inline = true });
+
+    AssertEqual("See <aidoc-link>aidoc:///child</aidoc-link><aidoc-inline>Small child</aidoc-inline>", read);
+}
+
+static async Task DefaultReadLimitsThumbnailsPerOutput()
+{
+    var mappings = new List<AurlMapping>
+    {
+        new()
+        {
+            Type = "text",
+            Path = "main",
+            Text = string.Join(' ', Enumerable.Range(1, 21).Select(index => $"aidoc:///child{index}"))
+        }
+    };
+
+    mappings.AddRange(Enumerable.Range(1, 21).Select(index => new AurlMapping
+    {
+        Type = "text",
+        Path = $"child{index}",
+        Text = $"<aidoc-metadata><thumbnail>thumb {index}</thumbnail></aidoc-metadata>\nBody {index}"
+    }));
+
+    var engine = new AurlEngine(mappings);
+    var read = await engine.ReadAsync(":main");
+
+    AssertEqual(20, CountOccurrences(read, "<aidoc-thumbnail>"));
+    AssertEqual(true, read.Contains("<aidoc-link>aidoc:///child21</aidoc-link>", StringComparison.Ordinal));
+    AssertEqual(false, read.Contains("<aidoc-thumbnail>thumb 21</aidoc-thumbnail>", StringComparison.Ordinal));
+}
+
+static async Task DeleteRemovesFileAndDirectoryChildContent()
+{
+    var root = CreateTempDir();
+    var exactFile = Path.Combine(root, "exact.txt");
+    var childFile = Path.Combine(root, "child.txt");
+    await File.WriteAllTextAsync(exactFile, "exact");
+    await File.WriteAllTextAsync(childFile, "child");
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "file", Path = "exact", Target = exactFile, Write = true },
+        new AurlMapping { Type = "dir", Path = "docs", Target = root, Write = true }
+    ]);
+
+    var exactResult = await engine.DeleteAsync(":exact");
+    var childResult = await engine.DeleteAsync(":docs/child.txt");
+
+    AssertEqual(true, exactResult.Deleted);
+    AssertEqual(true, childResult.Deleted);
+    AssertEqual(false, File.Exists(exactFile));
+    AssertEqual(false, File.Exists(childFile));
+}
+
+static async Task DeleteClearsWritableTextContent()
+{
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "state", Text = "value", Write = true }
+    ]);
+
+    var result = await engine.DeleteAsync(":state");
+
+    AssertEqual(true, result.Deleted);
+    AssertEqual(string.Empty, await engine.ReadAsync(":state"));
+}
+
+static async Task DeleteRejectsUrlMappingsAndDirectoryRoots()
+{
+    var root = CreateTempDir();
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "url", Path = "remote", Url = "https://example.com" },
+        new AurlMapping { Type = "dir", Path = "docs", Target = root, Write = true }
+    ]);
+
+    await AssertThrowsAsync<AurlException>(() => engine.DeleteAsync(":remote"));
+    await AssertThrowsAsync<AurlException>(() => engine.DeleteAsync(":docs"));
+}
+
 static string StripUnstable(AurlReference reference) =>
     $"{reference.Auth}|{reference.Path}|{reference.QueryString}|{reference.Fragment}|{reference.IsLocal}|{reference.Href}";
 
@@ -248,6 +404,19 @@ static void AssertEqual<T>(T expected, T actual)
     {
         throw new InvalidOperationException($"Expected {expected}, got {actual}");
     }
+}
+
+static int CountOccurrences(string value, string pattern)
+{
+    var count = 0;
+    var index = 0;
+    while ((index = value.IndexOf(pattern, index, StringComparison.Ordinal)) != -1)
+    {
+        count++;
+        index += pattern.Length;
+    }
+
+    return count;
 }
 
 static void AssertNull(object? actual)

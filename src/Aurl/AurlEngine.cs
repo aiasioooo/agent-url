@@ -79,7 +79,72 @@ public sealed class AurlEngine
 
     public async Task<string> ReadAsync(string input, CancellationToken cancellationToken = default)
     {
-        var resolution = Resolve(input);
+        return await ReadAsync(input, options: null, cancellationToken);
+    }
+
+    public async Task<string> ReadAsync(
+        string input,
+        AurlReadOptions? options,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = AurlParser.Parse(input);
+        var effectiveOptions = BuildReadOptions(reference, options);
+        var raw = await ReadRawAsync(reference, cancellationToken);
+
+        if (effectiveOptions.Raw)
+        {
+            return effectiveOptions.IncludeMetadata
+                ? raw
+                : AurlContentParser.Parse(raw).Content;
+        }
+
+        var processor = new AurlContentProcessor(this, effectiveOptions);
+        return await processor.ProcessAsync(raw, reference.Href, cancellationToken);
+    }
+
+    public async Task<AurlReadResult> ReadResultAsync(
+        string input,
+        AurlReadOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = AurlParser.Parse(input);
+        var effectiveOptions = BuildReadOptions(reference, options);
+        var raw = await ReadRawAsync(reference, cancellationToken);
+        var parsed = AurlContentParser.Parse(raw);
+
+        if (effectiveOptions.Raw)
+        {
+            return new AurlReadResult
+            {
+                Href = reference.Href,
+                Content = effectiveOptions.IncludeMetadata ? raw : parsed.Content,
+                Raw = true,
+                Processed = false,
+                HasMetadata = parsed.HasMetadata,
+                Metadata = parsed.Metadata
+            };
+        }
+
+        var processor = new AurlContentProcessor(this, effectiveOptions);
+        return new AurlReadResult
+        {
+            Href = reference.Href,
+            Content = await processor.ProcessAsync(raw, reference.Href, cancellationToken),
+            Raw = false,
+            Processed = true,
+            HasMetadata = parsed.HasMetadata,
+            Metadata = parsed.Metadata
+        };
+    }
+
+    public async Task<string> ReadRawAsync(string input, CancellationToken cancellationToken = default)
+    {
+        return await ReadRawAsync(AurlParser.Parse(input), cancellationToken);
+    }
+
+    internal async Task<string> ReadRawAsync(AurlReference reference, CancellationToken cancellationToken = default)
+    {
+        var resolution = Resolve(reference);
         EnsureReadable(resolution);
 
         if (resolution.Mapping.Type == "text")
@@ -116,7 +181,7 @@ public sealed class AurlEngine
 
     public async Task<AidocContent> ReadContentAsync(string input, CancellationToken cancellationToken = default)
     {
-        return AurlContentParser.Parse(await ReadAsync(input, cancellationToken));
+        return AurlContentParser.Parse(await ReadRawAsync(input, cancellationToken));
     }
 
     public async Task<AurlWriteResult> WriteAsync(string input, string text, CancellationToken cancellationToken = default)
@@ -151,6 +216,52 @@ public sealed class AurlEngine
         }
 
         throw new AurlException("not-writable", $"unsupported writable mapping type: {resolution.Mapping.Type}");
+    }
+
+    public Task<AurlDeleteResult> DeleteAsync(string input, CancellationToken cancellationToken = default)
+    {
+        var resolution = Resolve(input);
+        EnsureWritable(resolution);
+
+        if (resolution.Mapping.Type == "text")
+        {
+            var mapping = mappings.Single(item =>
+                item.Type == "text" &&
+                item.Key == resolution.Mapping.Key &&
+                AurlParser.SameAuth(item.Auth, resolution.Mapping.Auth));
+            var hadContent = mapping.Text.Length > 0;
+            mapping.Text = string.Empty;
+            return Task.FromResult(new AurlDeleteResult
+            {
+                Type = "text",
+                Path = mapping.Key,
+                Deleted = hadContent
+            });
+        }
+
+        if (resolution.Mapping.Type is "file" or "dir")
+        {
+            if (resolution.FilePath is null)
+            {
+                throw new AurlException("not-writable", "directory mappings require a child path to delete a file");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(resolution.FilePath))
+            {
+                throw new AurlException("not-found", $"file not found: {resolution.FilePath}");
+            }
+
+            File.Delete(resolution.FilePath);
+            return Task.FromResult(new AurlDeleteResult
+            {
+                Type = "file",
+                FilePath = resolution.FilePath,
+                Deleted = true
+            });
+        }
+
+        throw new AurlException("not-writable", $"unsupported deletable mapping type: {resolution.Mapping.Type}");
     }
 
     private static List<NormalizedAurlMapping> NormalizeMappings(IEnumerable<AurlMapping> mappings)
@@ -231,6 +342,13 @@ public sealed class AurlEngine
         }
 
         return normalized;
+    }
+
+    private static AurlReadOptions BuildReadOptions(AurlReference reference, AurlReadOptions? options)
+    {
+        var effective = options?.Clone() ?? new AurlReadOptions();
+        effective.ApplyQuery(reference);
+        return effective;
     }
 
     private static bool IsDirParent(string parent, string child)

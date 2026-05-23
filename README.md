@@ -208,6 +208,91 @@ If content does not start with `<aidoc-metadata>`, no metadata is parsed and the
 
 The C# library exposes this through `AurlContentParser.Parse(content)` and `AurlEngine.ReadContentAsync(ref)`.
 
+## Read Modes
+
+Reads have three output modes:
+
+- Default: process content before returning it.
+- Raw: process only metadata before returning it.
+- Raw with metadata: return exact provider text.
+
+Default read mode parses and removes a leading metadata block, removes generated `<aidoc-inline>` and `<aidoc-thumbnail>` blocks, then expands aidoc links.
+
+Raw mode parses and removes only the leading metadata block. It does not expand links and does not remove generated inline or thumbnail blocks.
+
+Raw with metadata mode returns the provider text exactly as read from the mapped target.
+
+In the C# API:
+
+```csharp
+await engine.ReadAsync(":doc"); // default processed output
+await engine.ReadAsync(":doc", new AurlReadOptions { Raw = true }); // metadata-stripped body
+await engine.ReadAsync(":doc", new AurlReadOptions { Raw = true, IncludeMetadata = true }); // provider text
+```
+
+The same options can be supplied through query parameters:
+
+```text
+:doc?raw=true
+:doc?raw=true&metadata=true
+:doc?inline=true&max-inline=2
+```
+
+Supported read parameters:
+
+- `raw`
+- `metadata`
+- `inline`
+- `inline-max-chars`
+- `inline-max-words`
+- `max-inline`
+- `thumbnail-max-chars`
+- `thumbnail-max-words`
+- `max-thumbnails`
+- `max-inline-thumbnails`
+
+Camel-case equivalents such as `inlineMaxChars` are also accepted.
+
+## Link Processing
+
+During default processing, aidoc links are expanded when either form appears in content:
+
+```xml
+<aidoc-link>aidoc:///docs/file1</aidoc-link>
+```
+
+```text
+aidoc:///docs/file1
+```
+
+Only explicit `aidoc://` URLs are auto-detected outside `<aidoc-link>`. Shorthand forms such as `:docs/file1` are valid references for the CLI/API, but are not auto-detected in free text.
+
+When a link can be parsed and read, the output contains a normalized link tag followed by generated content:
+
+```xml
+<aidoc-link>aidoc:///docs/file1</aidoc-link><aidoc-thumbnail>preview</aidoc-thumbnail>
+```
+
+or, when inline mode is enabled and the linked content is short enough:
+
+```xml
+<aidoc-link>aidoc:///docs/file1</aidoc-link><aidoc-inline>linked body</aidoc-inline>
+```
+
+Default thresholds:
+
+- Inline is disabled by default.
+- When inline is enabled, at most 5 links are inlined.
+- A link is inlineable when its metadata-stripped body is at most 350 characters and 60 words.
+- Thumbnails are trimmed to at most 20 words or 100 characters.
+- Default output shows at most 20 thumbnails.
+- Links inside inlined content can show thumbnails, but are not inlined recursively.
+- Inlined content can show at most 5 nested thumbnails by default.
+
+If a link inside `<aidoc-link>` is invalid, inaccessible, or unreadable, the original `<aidoc-link>` tag is preserved.
+
+Default processing always removes existing generated `<aidoc-inline>` and `<aidoc-thumbnail>` blocks and their contents before producing output.
+
 ## Writes
 
 Write support is target-specific.
@@ -278,11 +363,13 @@ The C# implementation exposes:
 ```text
 aurl parse <ref>
 aurl explain <ref> [--local|--config <path>]
-aurl read <ref> [--local|--config <path>]
+aurl read <ref> [--raw] [--metadata] [--inline] [--local|--config <path>]
 aurl write <ref> --text <text> [--local|--config <path>]
 aurl write <ref> --stdin [--local|--config <path>]
+aurl delete <ref> [--local|--config <path>]
 aurl map file <path> <target> [--write] [--local|--config <path>]
 aurl map dir <path> <target> [--write] [--local|--config <path>]
+aurl unmap <ref> [--local|--config <path>]
 aurl help [command]
 ```
 
@@ -319,6 +406,26 @@ aurl map dir docs C:\A\docs --write
 ```
 
 These commands write to the machine-global config by default. Add `--local` to write to the nearest local config, or create `aurl.config.yaml` in the current directory if neither exists. File and directory mappings are always local/no-auth, so use `:docs/readme` or `aidoc:///docs/readme` to access them.
+
+Remove a mapping without deleting its target:
+
+```powershell
+aurl unmap :docs/readme
+```
+
+Delete resolved writable content without removing its mapping:
+
+```powershell
+aurl delete :docs/readme
+```
+
+Delete behavior:
+
+- File mappings delete the mapped file.
+- Directory-child references delete the resolved child file.
+- Text mappings are cleared when writable.
+- URL mappings are rejected.
+- Exact directory roots are rejected; `delete` does not remove mapped directories.
 
 Build Release after changes:
 

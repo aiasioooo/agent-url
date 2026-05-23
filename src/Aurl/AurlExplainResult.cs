@@ -31,3 +31,14 @@ public sealed class AurlWriteResult
 
     public string? FilePath { get; init; }
 }
+
+public sealed class AurlDeleteResult
+{
+    public required string Type { get; init; }
+
+    public required bool Deleted { get; init; }
+
+    public string? Path { get; init; }
+
+    public string? FilePath { get; init; }
+}
