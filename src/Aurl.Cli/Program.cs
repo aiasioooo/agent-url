@@ -59,21 +59,22 @@ static async Task MainAsync(string[] args)
         return;
     }
 
-    var config = await AurlConfig.LoadAsync(Environment.GetEnvironmentVariable("AURL_CONFIG"));
+    var commandArgs = ParseConfigOptions(rest);
+    var config = await LoadCliConfigAsync(commandArgs.Options);
     var engine = new AurlEngine(config.Mappings);
 
     if (command == "explain")
     {
-        PrintJson(engine.Explain(RequireRef(rest)));
+        PrintJson(engine.Explain(RequireRef(commandArgs.Args)));
     }
     else if (command == "read")
     {
-        Console.Write(await engine.ReadAsync(RequireRef(rest)));
+        Console.Write(await engine.ReadAsync(RequireRef(commandArgs.Args)));
     }
     else if (command == "write")
     {
-        var reference = RequireRef(rest);
-        var text = await ReadWriteTextAsync(rest.Skip(1).ToArray());
+        var reference = RequireRef(commandArgs.Args);
+        var text = await ReadWriteTextAsync(commandArgs.Args.Skip(1).ToArray());
         PrintJson(await engine.WriteAsync(reference, text));
     }
     else
@@ -129,7 +130,7 @@ static async Task<object> MapAsync(string[] args)
     var logicalPath = AurlParser.NormalizeLogicalPath(args[1]);
     var target = Path.GetFullPath(args[2]);
     var write = false;
-    string? configPath = Environment.GetEnvironmentVariable("AURL_CONFIG");
+    var configArgs = new List<string>();
 
     for (var index = 3; index < args.Length; index++)
     {
@@ -137,14 +138,18 @@ static async Task<object> MapAsync(string[] args)
         {
             write = true;
         }
-        else if (args[index] == "--config")
+        else if (args[index] is "--config" or "--local")
         {
-            if (index + 1 >= args.Length)
+            configArgs.Add(args[index]);
+            if (args[index] == "--config")
             {
-                throw new AurlException("missing-argument", "--config requires a value");
-            }
+                if (index + 1 >= args.Length)
+                {
+                    throw new AurlException("missing-argument", "--config requires a value");
+                }
 
-            configPath = args[++index];
+                configArgs.Add(args[++index]);
+            }
         }
         else
         {
@@ -152,7 +157,8 @@ static async Task<object> MapAsync(string[] args)
         }
     }
 
-    var config = await AurlConfig.LoadOrCreateAsync(configPath);
+    var options = ParseConfigOptions(configArgs.ToArray()).Options;
+    var config = await LoadCliConfigForWriteAsync(options);
     var mappings = config.Mappings.ToList();
     var existingIndex = mappings.FindIndex(mapping =>
         mapping.Auth is null &&
@@ -180,12 +186,84 @@ static async Task<object> MapAsync(string[] args)
     return new
     {
         config = config.Path,
+        scope = FormatScope(options.Scope),
         type,
         path = logicalPath,
         target,
         write,
         updated = existingIndex != -1
     };
+}
+
+static string FormatScope(ConfigScope scope) => scope switch
+{
+    ConfigScope.MachineGlobal => "machine-global",
+    ConfigScope.Local => "local",
+    ConfigScope.Explicit => "explicit",
+    _ => scope.ToString()
+};
+
+static async Task<AurlConfig> LoadCliConfigAsync(ConfigOptions options)
+{
+    return options.Scope switch
+    {
+        ConfigScope.Explicit => await AurlConfig.LoadAsync(options.Path),
+        ConfigScope.Local => await AurlConfig.LoadAsync(),
+        _ when Environment.GetEnvironmentVariable("AURL_CONFIG") is { Length: > 0 } envPath =>
+            await AurlConfig.LoadAsync(envPath),
+        _ => await AurlConfig.LoadAsync(AurlConfig.MachineGlobalPath)
+    };
+}
+
+static async Task<AurlConfig> LoadCliConfigForWriteAsync(ConfigOptions options)
+{
+    return options.Scope switch
+    {
+        ConfigScope.Explicit => await AurlConfig.LoadOrCreateAsync(options.Path),
+        ConfigScope.Local => await AurlConfig.LoadOrCreateAsync(),
+        _ when Environment.GetEnvironmentVariable("AURL_CONFIG") is { Length: > 0 } envPath =>
+            await AurlConfig.LoadOrCreateAsync(envPath),
+        _ => await AurlConfig.LoadOrCreateAsync(AurlConfig.MachineGlobalPath)
+    };
+}
+
+static ParsedArgs ParseConfigOptions(string[] args)
+{
+    var remaining = new List<string>();
+    var options = new ConfigOptions(ConfigScope.MachineGlobal, null);
+
+    for (var index = 0; index < args.Length; index++)
+    {
+        if (args[index] == "--local")
+        {
+            if (options.Scope == ConfigScope.Explicit)
+            {
+                throw new AurlException("invalid-input", "--local cannot be used with --config");
+            }
+
+            options = new ConfigOptions(ConfigScope.Local, null);
+        }
+        else if (args[index] == "--config")
+        {
+            if (options.Scope == ConfigScope.Local)
+            {
+                throw new AurlException("invalid-input", "--config cannot be used with --local");
+            }
+
+            if (index + 1 >= args.Length)
+            {
+                throw new AurlException("missing-argument", "--config requires a value");
+            }
+
+            options = new ConfigOptions(ConfigScope.Explicit, args[++index]);
+        }
+        else
+        {
+            remaining.Add(args[index]);
+        }
+    }
+
+    return new ParsedArgs(remaining.ToArray(), options);
 }
 
 static bool IsHelpOption(string value) => value is "--help" or "-h";
@@ -215,7 +293,9 @@ static void PrintHelp()
       help      Show help.
 
     Options:
-      -h, --help  Show help.
+      --local          Use local config discovery instead of machine-global config.
+      --config <path>  Use a specific config file.
+      -h, --help       Show help.
 
     Run `aurl help <command>` for command-specific help.
     """);
@@ -236,39 +316,42 @@ static void PrintCommandHelp(string command)
     {
         Console.WriteLine("""
         Usage:
-          aurl explain <ref>
+          aurl explain <ref> [--local|--config <path>]
 
         Resolve a reference against YAML mappings and print resolution details as JSON.
+        Uses the machine-global config by default.
         """);
     }
     else if (command == "read")
     {
         Console.WriteLine("""
         Usage:
-          aurl read <ref>
+          aurl read <ref> [--local|--config <path>]
 
         Read resolved content from a file, directory child, text mapping, or URL mapping.
+        Uses the machine-global config by default.
         """);
     }
     else if (command == "write")
     {
         Console.WriteLine("""
         Usage:
-          aurl write <ref> --text <text>
-          aurl write <ref> --stdin
+          aurl write <ref> --text <text> [--local|--config <path>]
+          aurl write <ref> --stdin [--local|--config <path>]
 
         Write text to a writable file, directory child, or text mapping.
+        Uses the machine-global config by default.
         """);
     }
     else if (command == "map")
     {
         Console.WriteLine("""
         Usage:
-          aurl map file <path> <target> [--write] [--config <path>]
-          aurl map dir <path> <target> [--write] [--config <path>]
+          aurl map file <path> <target> [--write] [--local|--config <path>]
+          aurl map dir <path> <target> [--write] [--local|--config <path>]
 
         Add or update a local/no-auth file or directory mapping in YAML config.
-        If no config exists, creates aurl.config.yaml in the current directory.
+        Uses the machine-global config by default. Use --local for current-directory config.
         """);
     }
     else if (command == "help" || IsHelpOption(command))
@@ -280,3 +363,14 @@ static void PrintCommandHelp(string command)
         throw new AurlException("unknown-command", $"unknown command: {command}");
     }
 }
+
+internal enum ConfigScope
+{
+    MachineGlobal,
+    Local,
+    Explicit
+}
+
+internal sealed record ConfigOptions(ConfigScope Scope, string? Path);
+
+internal sealed record ParsedArgs(string[] Args, ConfigOptions Options);

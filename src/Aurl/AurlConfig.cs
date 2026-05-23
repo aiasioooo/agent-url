@@ -8,6 +8,12 @@ public sealed class AurlConfig
 {
     private static readonly string[] ConfigNames = ["aurl.config.yaml", "aurl.config.yml"];
 
+    public static string MachineGlobalPath =>
+        System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "aidoc-link",
+            ConfigNames[0]);
+
     public required string Path { get; init; }
 
     public required IReadOnlyList<AurlMapping> Mappings { get; init; }
@@ -19,6 +25,11 @@ public sealed class AurlConfig
         if (configPath is null)
         {
             throw new AurlException("config-not-found", "no aurl config found");
+        }
+
+        if (!File.Exists(configPath))
+        {
+            throw new AurlException("config-not-found", $"no aurl config found at {configPath}");
         }
 
         var text = await File.ReadAllTextAsync(configPath, cancellationToken);

@@ -277,18 +277,25 @@ The C# implementation exposes:
 
 ```text
 aurl parse <ref>
-aurl explain <ref>
-aurl read <ref>
-aurl write <ref> --text <text>
-aurl write <ref> --stdin
-aurl map file <path> <target> [--write]
-aurl map dir <path> <target> [--write]
+aurl explain <ref> [--local|--config <path>]
+aurl read <ref> [--local|--config <path>]
+aurl write <ref> --text <text> [--local|--config <path>]
+aurl write <ref> --stdin [--local|--config <path>]
+aurl map file <path> <target> [--write] [--local|--config <path>]
+aurl map dir <path> <target> [--write] [--local|--config <path>]
 aurl help [command]
 ```
 
 Use `aurl --help`, `aurl <command> --help`, or `aurl help <command>` for command help.
 
-The CLI loads mappings from `aurl.config.yaml` or `aurl.config.yml` in the current directory or a parent directory. Set `AURL_CONFIG` to load a specific file.
+By default, the CLI uses the machine-global config at `%ProgramData%\aidoc-link\aurl.config.yaml`.
+
+Config scope options:
+
+- Default: use the machine-global config.
+- `--local`: use `aurl.config.yaml` or `aurl.config.yml` in the current directory or a parent directory. For `map`, create `aurl.config.yaml` in the current directory if no local config exists.
+- `--config <path>`: use a specific config file.
+- `AURL_CONFIG`: use a specific config file when no CLI scope option is supplied.
 
 Example YAML config:
 
@@ -311,7 +318,7 @@ aurl map file docs/readme C:\A\docs\README.md
 aurl map dir docs C:\A\docs --write
 ```
 
-These commands write to the nearest `aurl.config.yaml` or `aurl.config.yml`; if neither exists, they create `aurl.config.yaml` in the current directory. File and directory mappings are always local/no-auth, so use `:docs/readme` or `aidoc:///docs/readme` to access them.
+These commands write to the machine-global config by default. Add `--local` to write to the nearest local config, or create `aurl.config.yaml` in the current directory if neither exists. File and directory mappings are always local/no-auth, so use `:docs/readme` or `aidoc:///docs/readme` to access them.
 
 Build Release after changes:
 
