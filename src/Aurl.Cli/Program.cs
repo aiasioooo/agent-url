@@ -23,9 +23,27 @@ static async Task MainAsync(string[] args)
     var command = args.Length > 0 ? args[0] : null;
     var rest = args.Skip(1).ToArray();
 
-    if (command is null or "help" or "--help" or "-h")
+    if (command is null or "--help" or "-h")
     {
         PrintHelp();
+        return;
+    }
+
+    if (command == "help")
+    {
+        if (rest.Length > 0)
+        {
+            PrintCommandHelp(rest[0]);
+            return;
+        }
+
+        PrintHelp();
+        return;
+    }
+
+    if (rest.Length > 0 && IsHelpOption(rest[0]))
+    {
+        PrintCommandHelp(command);
         return;
     }
 
@@ -89,6 +107,8 @@ static async Task<string> ReadWriteTextAsync(string[] args)
     throw new AurlException("unknown-option", $"unknown write option: {args[0]}");
 }
 
+static bool IsHelpOption(string value) => value is "--help" or "-h";
+
 static void PrintJson(object value)
 {
     var options = new JsonSerializerOptions
@@ -102,11 +122,68 @@ static void PrintJson(object value)
 static void PrintHelp()
 {
     Console.WriteLine("""
-    aurl commands:
-      aurl parse <ref>
-      aurl explain <ref>
-      aurl read <ref>
-      aurl write <ref> --text <text>
-      aurl write <ref> --stdin
+    Usage:
+      aurl <command> [options]
+
+    Commands:
+      parse     Parse an aidoc reference.
+      explain   Explain how a reference resolves through mappings.
+      read      Read resolved content.
+      write     Write text to a resolved target.
+      help      Show help.
+
+    Options:
+      -h, --help  Show help.
+
+    Run `aurl help <command>` for command-specific help.
     """);
+}
+
+static void PrintCommandHelp(string command)
+{
+    if (command == "parse")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl parse <ref>
+
+        Parse an aidoc reference and print its normalized fields as JSON.
+        """);
+    }
+    else if (command == "explain")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl explain <ref>
+
+        Resolve a reference against YAML mappings and print resolution details as JSON.
+        """);
+    }
+    else if (command == "read")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl read <ref>
+
+        Read resolved content from a file, directory child, text mapping, or URL mapping.
+        """);
+    }
+    else if (command == "write")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl write <ref> --text <text>
+          aurl write <ref> --stdin
+
+        Write text to a writable file, directory child, or text mapping.
+        """);
+    }
+    else if (command == "help" || IsHelpOption(command))
+    {
+        PrintHelp();
+    }
+    else
+    {
+        throw new AurlException("unknown-command", $"unknown command: {command}");
+    }
 }

@@ -279,7 +279,10 @@ aurl explain <ref>
 aurl read <ref>
 aurl write <ref> --text <text>
 aurl write <ref> --stdin
+aurl help [command]
 ```
+
+Use `aurl --help`, `aurl <command> --help`, or `aurl help <command>` for command help.
 
 The CLI loads mappings from `aurl.config.yaml` or `aurl.config.yml` in the current directory or a parent directory. Set `AURL_CONFIG` to load a specific file.
 
