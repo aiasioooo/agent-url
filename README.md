@@ -185,6 +185,27 @@ URL target:
 - Read performs HTTP GET for `http` or `https`.
 - Write is not supported for now.
 
+## Content Metadata
+
+Content may start with an XML metadata block:
+
+```xml
+<aidoc-metadata>
+  <thumbnail>thumb.png</thumbnail>
+</aidoc-metadata>
+Actual content starts here.
+```
+
+When the block exists at the start of content, metadata is parsed from the XML and actual content begins at the start of the next line after the closing `</aidoc-metadata>` tag.
+
+For now, supported metadata fields are:
+
+- `thumbnail`: text value from the `<thumbnail>` element
+
+If content does not start with `<aidoc-metadata>`, no metadata is parsed and the whole input is treated as actual content.
+
+The C# library exposes this through `AurlContentParser.Parse(content)` and `AurlEngine.ReadContentAsync(ref)`.
+
 ## Writes
 
 Write support is target-specific.

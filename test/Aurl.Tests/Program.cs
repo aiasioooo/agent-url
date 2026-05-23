@@ -11,7 +11,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("file and directory writes set text content", FileAndDirectoryWritesSetTextContent),
     ("text mappings can be writable runtime values", TextMappingsCanBeWritableRuntimeValues),
     ("url mappings are read-only", UrlMappingsAreReadOnly),
-    ("YAML config loads mappings", YamlConfigLoadsMappings)
+    ("YAML config loads mappings", YamlConfigLoadsMappings),
+    ("content parser reads leading metadata block", ContentParserReadsLeadingMetadataBlock),
+    ("content parser leaves content unchanged without metadata block", ContentParserLeavesContentUnchangedWithoutMetadataBlock),
+    ("content parser rejects malformed metadata block", ContentParserRejectsMalformedMetadataBlock),
+    ("engine reads parsed content", EngineReadsParsedContent)
 };
 
 var failed = 0;
@@ -143,6 +147,55 @@ static async Task YamlConfigLoadsMappings()
     var engine = new AurlEngine(config.Mappings);
 
     AssertEqual("hello", await engine.ReadAsync(":docs/file1"));
+}
+
+static Task ContentParserReadsLeadingMetadataBlock()
+{
+    var parsed = AurlContentParser.Parse(
+        "<aidoc-metadata>\r\n" +
+        "  <thumbnail>thumb.png</thumbnail>\r\n" +
+        "</aidoc-metadata>\r\n" +
+        "# Title\r\n\r\n" +
+        "Body text");
+
+    AssertEqual(true, parsed.HasMetadata);
+    AssertEqual("thumb.png", parsed.Metadata.Thumbnail);
+    AssertEqual("# Title\r\n\r\nBody text", parsed.Content);
+    return Task.CompletedTask;
+}
+
+static Task ContentParserLeavesContentUnchangedWithoutMetadataBlock()
+{
+    var content = "Intro\r\n<aidoc-metadata><thumbnail>late.png</thumbnail></aidoc-metadata>";
+    var parsed = AurlContentParser.Parse(content);
+
+    AssertEqual(false, parsed.HasMetadata);
+    AssertNull(parsed.Metadata.Thumbnail);
+    AssertEqual(content, parsed.Content);
+    return Task.CompletedTask;
+}
+
+static Task ContentParserRejectsMalformedMetadataBlock()
+{
+    AssertThrows<AurlException>(() => AurlContentParser.Parse("<aidoc-metadata><thumbnail>x</aidoc-metadata>\nBody"));
+    return Task.CompletedTask;
+}
+
+static async Task EngineReadsParsedContent()
+{
+    var engine = new AurlEngine([
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "doc",
+            Text = "<aidoc-metadata><thumbnail>cover.jpg</thumbnail></aidoc-metadata>\nBody"
+        }
+    ]);
+
+    var parsed = await engine.ReadContentAsync(":doc");
+
+    AssertEqual("cover.jpg", parsed.Metadata.Thumbnail);
+    AssertEqual("Body", parsed.Content);
 }
 
 static string StripUnstable(AurlReference reference) =>

@@ -114,6 +114,11 @@ public sealed class AurlEngine
         throw new AurlException("not-readable", $"unsupported mapping type: {resolution.Mapping.Type}");
     }
 
+    public async Task<AidocContent> ReadContentAsync(string input, CancellationToken cancellationToken = default)
+    {
+        return AurlContentParser.Parse(await ReadAsync(input, cancellationToken));
+    }
+
     public async Task<AurlWriteResult> WriteAsync(string input, string text, CancellationToken cancellationToken = default)
     {
         if (text is null)
