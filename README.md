@@ -296,3 +296,16 @@ mappings:
     path: status
     text: ready
 ```
+
+Build Release after changes:
+
+```powershell
+dotnet build AidocLink.slnx -c Release
+```
+
+Install or update the PowerShell-accessible `aurl` command:
+
+```powershell
+dotnet pack src\Aurl.Cli\Aurl.Cli.csproj -c Release -o artifacts\package
+dotnet tool update --global AidocLink.Aurl --add-source artifacts\package
+```

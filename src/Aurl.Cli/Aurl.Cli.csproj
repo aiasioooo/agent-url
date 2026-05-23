@@ -9,6 +9,12 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>aurl</ToolCommandName>
+    <PackageId>AidocLink.Aurl</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>aidoc-link</Authors>
+    <Description>CLI for resolving aidoc logical document URLs.</Description>
   </PropertyGroup>
 
 </Project>
