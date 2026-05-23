@@ -162,6 +162,7 @@ Then:
 Directory target:
 
 - Exact mapping may represent the directory itself.
+- Must be local/no-auth.
 - Child paths resolve inside the target directory.
 - Reads and writes operate on resolved child files.
 - Implementations should prevent child paths from escaping the mapped directory.
@@ -169,6 +170,7 @@ Directory target:
 File target:
 
 - Requires exact mapping.
+- Must be local/no-auth.
 - Read returns file text.
 - Write replaces file text when writes are allowed.
 
@@ -279,6 +281,8 @@ aurl explain <ref>
 aurl read <ref>
 aurl write <ref> --text <text>
 aurl write <ref> --stdin
+aurl map file <path> <target> [--write]
+aurl map dir <path> <target> [--write]
 aurl help [command]
 ```
 
@@ -299,6 +303,15 @@ mappings:
     path: status
     text: ready
 ```
+
+Create or update local file and directory mappings from PowerShell:
+
+```powershell
+aurl map file docs/readme C:\A\docs\README.md
+aurl map dir docs C:\A\docs --write
+```
+
+These commands write to the nearest `aurl.config.yaml` or `aurl.config.yml`; if neither exists, they create `aurl.config.yaml` in the current directory. File and directory mappings are always local/no-auth, so use `:docs/readme` or `aidoc:///docs/readme` to access them.
 
 Build Release after changes:
 

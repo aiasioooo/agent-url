@@ -53,6 +53,12 @@ static async Task MainAsync(string[] args)
         return;
     }
 
+    if (command == "map")
+    {
+        PrintJson(await MapAsync(rest));
+        return;
+    }
+
     var config = await AurlConfig.LoadAsync(Environment.GetEnvironmentVariable("AURL_CONFIG"));
     var engine = new AurlEngine(config.Mappings);
 
@@ -107,6 +113,81 @@ static async Task<string> ReadWriteTextAsync(string[] args)
     throw new AurlException("unknown-option", $"unknown write option: {args[0]}");
 }
 
+static async Task<object> MapAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        throw new AurlException("missing-argument", "usage: aurl map <file|dir> <path> <target> [--write] [--config <path>]");
+    }
+
+    var type = args[0];
+    if (type is not ("file" or "dir"))
+    {
+        throw new AurlException("invalid-input", "map type must be file or dir");
+    }
+
+    var logicalPath = AurlParser.NormalizeLogicalPath(args[1]);
+    var target = Path.GetFullPath(args[2]);
+    var write = false;
+    string? configPath = Environment.GetEnvironmentVariable("AURL_CONFIG");
+
+    for (var index = 3; index < args.Length; index++)
+    {
+        if (args[index] == "--write")
+        {
+            write = true;
+        }
+        else if (args[index] == "--config")
+        {
+            if (index + 1 >= args.Length)
+            {
+                throw new AurlException("missing-argument", "--config requires a value");
+            }
+
+            configPath = args[++index];
+        }
+        else
+        {
+            throw new AurlException("unknown-option", $"unknown map option: {args[index]}");
+        }
+    }
+
+    var config = await AurlConfig.LoadOrCreateAsync(configPath);
+    var mappings = config.Mappings.ToList();
+    var existingIndex = mappings.FindIndex(mapping =>
+        mapping.Auth is null &&
+        string.Equals(AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty), logicalPath, StringComparison.Ordinal));
+    var next = new AurlMapping
+    {
+        Type = type,
+        Path = logicalPath,
+        Target = target,
+        Write = write ? true : null
+    };
+
+    if (existingIndex == -1)
+    {
+        mappings.Add(next);
+    }
+    else
+    {
+        mappings[existingIndex] = next;
+    }
+
+    _ = new AurlEngine(mappings);
+    await AurlConfig.SaveAsync(config.Path, mappings);
+
+    return new
+    {
+        config = config.Path,
+        type,
+        path = logicalPath,
+        target,
+        write,
+        updated = existingIndex != -1
+    };
+}
+
 static bool IsHelpOption(string value) => value is "--help" or "-h";
 
 static void PrintJson(object value)
@@ -130,6 +211,7 @@ static void PrintHelp()
       explain   Explain how a reference resolves through mappings.
       read      Read resolved content.
       write     Write text to a resolved target.
+      map       Add or update a local file or directory mapping.
       help      Show help.
 
     Options:
@@ -176,6 +258,17 @@ static void PrintCommandHelp(string command)
           aurl write <ref> --stdin
 
         Write text to a writable file, directory child, or text mapping.
+        """);
+    }
+    else if (command == "map")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl map file <path> <target> [--write] [--config <path>]
+          aurl map dir <path> <target> [--write] [--config <path>]
+
+        Add or update a local/no-auth file or directory mapping in YAML config.
+        If no config exists, creates aurl.config.yaml in the current directory.
         """);
     }
     else if (command == "help" || IsHelpOption(command))

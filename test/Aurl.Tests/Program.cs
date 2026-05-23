@@ -11,7 +11,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("file and directory writes set text content", FileAndDirectoryWritesSetTextContent),
     ("text mappings can be writable runtime values", TextMappingsCanBeWritableRuntimeValues),
     ("url mappings are read-only", UrlMappingsAreReadOnly),
+    ("file and directory mappings must be local", FileAndDirectoryMappingsMustBeLocal),
     ("YAML config loads mappings", YamlConfigLoadsMappings),
+    ("YAML config saves mappings", YamlConfigSavesMappings),
     ("content parser reads leading metadata block", ContentParserReadsLeadingMetadataBlock),
     ("content parser leaves content unchanged without metadata block", ContentParserLeavesContentUnchangedWithoutMetadataBlock),
     ("content parser rejects malformed metadata block", ContentParserRejectsMalformedMetadataBlock),
@@ -132,6 +134,24 @@ static async Task UrlMappingsAreReadOnly()
     await AssertThrowsAsync<AurlException>(() => engine.WriteAsync(":remote", "nope"));
 }
 
+static Task FileAndDirectoryMappingsMustBeLocal()
+{
+    AssertThrows<AurlException>(() => new AurlEngine([
+        new AurlMapping { Auth = "team", Type = "file", Path = "docs/file1", Target = "file1.txt" }
+    ]));
+
+    AssertThrows<AurlException>(() => new AurlEngine([
+        new AurlMapping { Auth = "team", Type = "dir", Path = "docs", Target = "." }
+    ]));
+
+    var textEngine = new AurlEngine([
+        new AurlMapping { Auth = "team", Type = "text", Path = "docs/file1", Text = "remote logical text" }
+    ]);
+
+    AssertEqual("docs/file1", textEngine.Resolve("team/docs/file1").Mapping.Key);
+    return Task.CompletedTask;
+}
+
 static async Task YamlConfigLoadsMappings()
 {
     var root = CreateTempDir();
@@ -147,6 +167,20 @@ static async Task YamlConfigLoadsMappings()
     var engine = new AurlEngine(config.Mappings);
 
     AssertEqual("hello", await engine.ReadAsync(":docs/file1"));
+}
+
+static async Task YamlConfigSavesMappings()
+{
+    var root = CreateTempDir();
+    var configPath = Path.Combine(root, "aurl.config.yaml");
+    await AurlConfig.SaveAsync(configPath, [
+        new AurlMapping { Type = "file", Path = "docs/readme", Target = Path.Combine(root, "README.md"), Write = true }
+    ]);
+
+    var config = await AurlConfig.LoadAsync(configPath);
+    var engine = new AurlEngine(config.Mappings);
+
+    AssertEqual("docs/readme", engine.Resolve(":docs/readme").Mapping.Key);
 }
 
 static Task ContentParserReadsLeadingMetadataBlock()

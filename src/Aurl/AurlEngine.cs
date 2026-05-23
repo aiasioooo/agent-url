@@ -171,6 +171,11 @@ public sealed class AurlEngine
                 throw new AurlException("invalid-config", $"mapping {index} has unsupported type: {type}");
             }
 
+            if (type is "dir" or "file" && mapping.Auth is not null)
+            {
+                throw new AurlException("invalid-config", $"{type} mapping {index} must be local and cannot set auth");
+            }
+
             var key = AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty);
             var item = new NormalizedAurlMapping
             {

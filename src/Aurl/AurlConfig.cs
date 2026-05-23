@@ -14,9 +14,7 @@ public sealed class AurlConfig
 
     public static async Task<AurlConfig> LoadAsync(string? explicitPath = null, CancellationToken cancellationToken = default)
     {
-        var configPath = !string.IsNullOrWhiteSpace(explicitPath)
-            ? System.IO.Path.GetFullPath(explicitPath)
-            : FindConfig(Directory.GetCurrentDirectory());
+        var configPath = FindConfigPath(explicitPath);
 
         if (configPath is null)
         {
@@ -46,6 +44,49 @@ public sealed class AurlConfig
         {
             throw new AurlException("invalid-config", $"invalid YAML config: {error.Message}");
         }
+    }
+
+    public static async Task<AurlConfig> LoadOrCreateAsync(string? explicitPath = null, CancellationToken cancellationToken = default)
+    {
+        var configPath = FindConfigPath(explicitPath) ??
+            System.IO.Path.Combine(Directory.GetCurrentDirectory(), ConfigNames[0]);
+
+        if (!File.Exists(configPath))
+        {
+            return new AurlConfig
+            {
+                Path = configPath,
+                Mappings = []
+            };
+        }
+
+        return await LoadAsync(configPath, cancellationToken);
+    }
+
+    public static async Task SaveAsync(
+        string configPath,
+        IEnumerable<AurlMapping> mappings,
+        CancellationToken cancellationToken = default)
+    {
+        var serializer = new SerializerBuilder()
+            .WithNamingConvention(CamelCaseNamingConvention.Instance)
+            .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
+            .Build();
+        var yaml = serializer.Serialize(new YamlConfigDocument { Mappings = mappings.ToList() });
+        var directory = System.IO.Path.GetDirectoryName(configPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        await File.WriteAllTextAsync(configPath, yaml, cancellationToken);
+    }
+
+    private static string? FindConfigPath(string? explicitPath)
+    {
+        return !string.IsNullOrWhiteSpace(explicitPath)
+            ? System.IO.Path.GetFullPath(explicitPath)
+            : FindConfig(Directory.GetCurrentDirectory());
     }
 
     private static string? FindConfig(string start)

@@ -12,7 +12,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>aurl</ToolCommandName>
     <PackageId>AidocLink.Aurl</PackageId>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Authors>aidoc-link</Authors>
     <Description>CLI for resolving aidoc logical document URLs.</Description>
   </PropertyGroup>
