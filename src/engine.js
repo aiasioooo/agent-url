@@ -1,10 +1,26 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { AurlError } from "./aurl-error.js";
+import { parseAurlContent } from "./content.js";
+import { AurlContentProcessor } from "./content-processor.js";
 import { normalizeLogicalPath, parseAurl, sameAuth } from "./parse.js";
 
 const READABLE_TYPES = new Set(["dir", "file", "text", "url"]);
 const WRITABLE_TYPES = new Set(["dir", "file", "text"]);
+
+const DEFAULT_READ_OPTIONS = Object.freeze({
+  raw: false,
+  includeMetadata: false,
+  inline: false,
+  inlineMaxChars: 350,
+  inlineMaxWords: 60,
+  maxInline: 5,
+  thumbnailMaxWords: 20,
+  thumbnailMaxChars: 100,
+  maxThumbnails: 20,
+  maxInlineThumbnails: 0,
+  maxLinkInspections: 50
+});
 
 export class AurlEngine {
   constructor(mappings = []) {
@@ -59,8 +75,24 @@ export class AurlEngine {
     return info;
   }
 
-  async read(input) {
-    const resolution = this.resolve(input);
+  async read(input, options = null) {
+    const ref = typeof input === "string" ? parseAurl(input) : input;
+    const effectiveOptions = buildReadOptions(options);
+    const raw = await this.readRaw(ref);
+
+    if (effectiveOptions.raw) {
+      return effectiveOptions.includeMetadata
+        ? raw
+        : parseAurlContent(raw).content;
+    }
+
+    const processor = new AurlContentProcessor(this, effectiveOptions);
+    return processor.process(raw, ref.href);
+  }
+
+  async readRaw(input) {
+    const ref = typeof input === "string" ? parseAurl(input) : input;
+    const resolution = this.resolve(ref);
     ensureReadable(resolution);
 
     if (resolution.mapping.type === "text") {
@@ -83,6 +115,10 @@ export class AurlEngine {
     }
 
     throw new AurlError("not-readable", `unsupported mapping type: ${resolution.mapping.type}`);
+  }
+
+  async readContent(input) {
+    return parseAurlContent(await this.readRaw(input));
   }
 
   async write(input, text) {
@@ -108,6 +144,42 @@ export class AurlEngine {
 
     throw new AurlError("not-writable", `unsupported writable mapping type: ${resolution.mapping.type}`);
   }
+
+  async delete(input) {
+    const resolution = this.resolve(input);
+    ensureWritable(resolution);
+
+    if (resolution.mapping.type === "text") {
+      const hadContent = resolution.mapping.text.length > 0;
+      resolution.mapping.text = "";
+      return {
+        type: "text",
+        path: resolution.mapping.key,
+        deleted: hadContent
+      };
+    }
+
+    if (resolution.mapping.type === "file" || resolution.mapping.type === "dir") {
+      if (!resolution.filePath) {
+        throw new AurlError("not-writable", "directory mappings require a child path to delete a file");
+      }
+
+      try {
+        await fs.access(resolution.filePath);
+      } catch {
+        throw new AurlError("not-found", `file not found: ${resolution.filePath}`);
+      }
+
+      await fs.unlink(resolution.filePath);
+      return {
+        type: "file",
+        filePath: resolution.filePath,
+        deleted: true
+      };
+    }
+
+    throw new AurlError("not-writable", `unsupported deletable mapping type: ${resolution.mapping.type}`);
+  }
 }
 
 export function createAurlEngine(mappings) {
@@ -127,6 +199,10 @@ function normalizeMappings(mappings) {
     const type = mapping.type;
     if (!READABLE_TYPES.has(type)) {
       throw new AurlError("invalid-config", `mapping ${index} has unsupported type: ${type}`);
+    }
+
+    if ((type === "dir" || type === "file") && mapping.auth != null) {
+      throw new AurlError("invalid-config", `${type} mapping ${index} must be local and cannot set auth`);
     }
 
     const key = normalizeLogicalPath(mapping.path ?? "");
@@ -155,6 +231,7 @@ function normalizeMappings(mappings) {
       if (!mapping.url || !/^https?:\/\//i.test(mapping.url)) {
         throw new AurlError("invalid-config", `url mapping ${key} requires an http/https URL`);
       }
+      normalized.url = mapping.url;
       normalized.write = false;
     }
 
@@ -164,6 +241,13 @@ function normalizeMappings(mappings) {
 
     return normalized;
   });
+}
+
+function buildReadOptions(options) {
+  return {
+    ...DEFAULT_READ_OPTIONS,
+    ...(options ?? {})
+  };
 }
 
 function isDirParent(parent, child) {
