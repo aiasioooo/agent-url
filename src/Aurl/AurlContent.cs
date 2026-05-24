@@ -1,8 +1,8 @@
 namespace Aurl;
 
-public sealed class AidocContent
+public sealed class AurlContent
 {
-    public required AidocMetadata Metadata { get; init; }
+    public required AurlMetadata Metadata { get; init; }
 
     public required string Content { get; init; }
 

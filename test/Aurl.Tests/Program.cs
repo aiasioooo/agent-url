@@ -4,6 +4,8 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("parses local shorthand and full local URL as equivalent", ParsesLocalShorthandAndFullLocalUrlAsEquivalent),
     ("parses auth shorthand and full auth URL as equivalent", ParsesAuthShorthandAndFullAuthUrlAsEquivalent),
+    ("rejects removed legacy scheme", RejectsRemovedLegacyScheme),
+    ("rejects colon-prefixed path segments", RejectsColonPrefixedPathSegments),
     ("trailing slashes are normalized away", TrailingSlashesAreNormalizedAway),
     ("query and fragment do not affect mapping lookup", QueryAndFragmentDoNotAffectMappingLookup),
     ("exact mapping overrides directory child mapping", ExactMappingOverridesDirectoryChildMapping),
@@ -18,12 +20,17 @@ var tests = new (string Name, Func<Task> Run)[]
     ("content parser leaves content unchanged without metadata block", ContentParserLeavesContentUnchangedWithoutMetadataBlock),
     ("content parser rejects malformed metadata block", ContentParserRejectsMalformedMetadataBlock),
     ("engine reads parsed content", EngineReadsParsedContent),
-    ("default read processes aidoc links", DefaultReadProcessesAidocLinks),
+    ("default read processes aurl links", DefaultReadProcessesAurls),
     ("raw read processes only metadata", RawReadProcessesOnlyMetadata),
     ("raw read with metadata returns provider text", RawReadWithMetadataReturnsProviderText),
-    ("invalid aidoc links are preserved while generated tags are removed", InvalidAidocLinksArePreservedWhileGeneratedTagsAreRemoved),
+    ("query parameters do not configure read options", QueryParametersDoNotConfigureReadOptions),
+    ("invalid aurl links preserve surrounding tags", InvalidAurlsPreserveSurroundingTags),
     ("inline read embeds short linked content", InlineReadEmbedsShortLinkedContent),
+    ("link tags use compact refs and resolve relative paths", LinkTagsUseCompactRefsAndResolveRelativePaths),
+    ("self closing link tags process references", SelfClosingLinkTagsProcessReferences),
+    ("generated inline and thumbnail output collapses line breaks", GeneratedInlineAndThumbnailOutputCollapsesLineBreaks),
     ("default read limits thumbnails per output", DefaultReadLimitsThumbnailsPerOutput),
+    ("read limits link inspections per call", ReadLimitsLinkInspectionsPerCall),
     ("delete removes file and directory child content", DeleteRemovesFileAndDirectoryChildContent),
     ("delete clears writable text content", DeleteClearsWritableTextContent),
     ("delete rejects URL mappings and directory roots", DeleteRejectsUrlMappingsAndDirectoryRoots)
@@ -52,7 +59,7 @@ if (failed > 0)
 
 static Task ParsesLocalShorthandAndFullLocalUrlAsEquivalent()
 {
-    AssertEqual(StripUnstable(AurlParser.Parse(":docs")), StripUnstable(AurlParser.Parse("aidoc:///docs")));
+    AssertEqual(StripUnstable(AurlParser.Parse(":docs")), StripUnstable(AurlParser.Parse("aurl:///docs")));
     AssertNull(AurlParser.Parse(":docs").Auth);
     AssertEqual("docs", AurlParser.Parse(":docs").Path);
     return Task.CompletedTask;
@@ -60,17 +67,31 @@ static Task ParsesLocalShorthandAndFullLocalUrlAsEquivalent()
 
 static Task ParsesAuthShorthandAndFullAuthUrlAsEquivalent()
 {
-    AssertEqual(StripUnstable(AurlParser.Parse("auth/docs")), StripUnstable(AurlParser.Parse("aidoc://auth/docs")));
+    AssertEqual(StripUnstable(AurlParser.Parse("auth/docs")), StripUnstable(AurlParser.Parse("aurl://auth/docs")));
     AssertEqual("auth", AurlParser.Parse("auth").Auth);
     AssertEqual(string.Empty, AurlParser.Parse("auth").Path);
+    return Task.CompletedTask;
+}
+
+static Task RejectsRemovedLegacyScheme()
+{
+    AssertThrows<AurlException>(() => AurlParser.Parse("ai" + "doc:///docs"));
+    return Task.CompletedTask;
+}
+
+static Task RejectsColonPrefixedPathSegments()
+{
+    AssertThrows<AurlException>(() => AurlParser.Parse("::test"));
+    AssertThrows<AurlException>(() => AurlParser.Parse("aurl:///%3Atest"));
+    AssertThrows<AurlException>(() => AurlParser.Parse(":docs/:test"));
     return Task.CompletedTask;
 }
 
 static Task TrailingSlashesAreNormalizedAway()
 {
     AssertEqual("docs", AurlParser.Parse(":docs/").Path);
-    AssertEqual("docs", AurlParser.Parse("aidoc://auth/docs/").Path);
-    AssertEqual(string.Empty, AurlParser.Parse("aidoc://auth/").Path);
+    AssertEqual("docs", AurlParser.Parse("aurl://auth/docs/").Path);
+    AssertEqual(string.Empty, AurlParser.Parse("aurl://auth/").Path);
     return Task.CompletedTask;
 }
 
@@ -195,9 +216,9 @@ static async Task YamlConfigSavesMappings()
 static Task ContentParserReadsLeadingMetadataBlock()
 {
     var parsed = AurlContentParser.Parse(
-        "<aidoc-metadata>\r\n" +
+        "<aurl-metadata>\r\n" +
         "  <thumbnail>thumb.png</thumbnail>\r\n" +
-        "</aidoc-metadata>\r\n" +
+        "</aurl-metadata>\r\n" +
         "# Title\r\n\r\n" +
         "Body text");
 
@@ -209,7 +230,7 @@ static Task ContentParserReadsLeadingMetadataBlock()
 
 static Task ContentParserLeavesContentUnchangedWithoutMetadataBlock()
 {
-    var content = "Intro\r\n<aidoc-metadata><thumbnail>late.png</thumbnail></aidoc-metadata>";
+    var content = "Intro\r\n<aurl-metadata><thumbnail>late.png</thumbnail></aurl-metadata>";
     var parsed = AurlContentParser.Parse(content);
 
     AssertEqual(false, parsed.HasMetadata);
@@ -220,7 +241,7 @@ static Task ContentParserLeavesContentUnchangedWithoutMetadataBlock()
 
 static Task ContentParserRejectsMalformedMetadataBlock()
 {
-    AssertThrows<AurlException>(() => AurlContentParser.Parse("<aidoc-metadata><thumbnail>x</aidoc-metadata>\nBody"));
+    AssertThrows<AurlException>(() => AurlContentParser.Parse("<aurl-metadata><thumbnail>x</aurl-metadata>\nBody"));
     return Task.CompletedTask;
 }
 
@@ -231,7 +252,7 @@ static async Task EngineReadsParsedContent()
         {
             Type = "text",
             Path = "doc",
-            Text = "<aidoc-metadata><thumbnail>cover.jpg</thumbnail></aidoc-metadata>\nBody"
+            Text = "<aurl-metadata><thumbnail>cover.jpg</thumbnail></aurl-metadata>\nBody"
         }
     ]);
 
@@ -241,44 +262,44 @@ static async Task EngineReadsParsedContent()
     AssertEqual("Body", parsed.Content);
 }
 
-static async Task DefaultReadProcessesAidocLinks()
+static async Task DefaultReadProcessesAurls()
 {
     var engine = new AurlEngine([
         new AurlMapping
         {
             Type = "text",
             Path = "main",
-            Text = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\nSee aidoc:///child"
+            Text = "<aurl-metadata><thumbnail>main.png</thumbnail></aurl-metadata>\nSee aurl:///child"
         },
         new AurlMapping
         {
             Type = "text",
             Path = "child",
-            Text = "<aidoc-metadata><thumbnail>one two three</thumbnail></aidoc-metadata>\nChild body"
+            Text = "<aurl-metadata><thumbnail>one two three</thumbnail></aurl-metadata>\nChild body"
         }
     ]);
 
     var read = await engine.ReadAsync(":main");
 
-    AssertEqual("See <aidoc-link>aidoc:///child</aidoc-link><aidoc-thumbnail>one two three</aidoc-thumbnail>", read);
+    AssertEqual("See aurl:///child<thumbnail>one two three</thumbnail>", read);
 }
 
 static async Task RawReadProcessesOnlyMetadata()
 {
-    var providerText = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\n" +
-        "See aidoc:///child<aidoc-inline>old</aidoc-inline>";
+    var providerText = "<aurl-metadata><thumbnail>main.png</thumbnail></aurl-metadata>\n" +
+        "See aurl:///child<inline>old</inline>";
     var engine = new AurlEngine([
         new AurlMapping { Type = "text", Path = "main", Text = providerText }
     ]);
 
     var read = await engine.ReadAsync(":main", new AurlReadOptions { Raw = true });
 
-    AssertEqual("See aidoc:///child<aidoc-inline>old</aidoc-inline>", read);
+    AssertEqual("See aurl:///child<inline>old</inline>", read);
 }
 
 static async Task RawReadWithMetadataReturnsProviderText()
 {
-    var providerText = "<aidoc-metadata><thumbnail>main.png</thumbnail></aidoc-metadata>\nBody";
+    var providerText = "<aurl-metadata><thumbnail>main.png</thumbnail></aurl-metadata>\nBody";
     var engine = new AurlEngine([
         new AurlMapping { Type = "text", Path = "main", Text = providerText }
     ]);
@@ -288,32 +309,116 @@ static async Task RawReadWithMetadataReturnsProviderText()
     AssertEqual(providerText, read);
 }
 
-static async Task InvalidAidocLinksArePreservedWhileGeneratedTagsAreRemoved()
+static async Task QueryParametersDoNotConfigureReadOptions()
+{
+    var providerText = "<aurl-metadata><thumbnail>main.png</thumbnail></aurl-metadata>\nBody";
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = providerText }
+    ]);
+
+    var read = await engine.ReadAsync(":main?raw=true&metadata=true");
+
+    AssertEqual("Body", read);
+}
+
+static async Task InvalidAurlsPreserveSurroundingTags()
 {
     var engine = new AurlEngine([
         new AurlMapping
         {
             Type = "text",
             Path = "main",
-            Text = "A <aidoc-link>aidoc:///missing</aidoc-link><aidoc-thumbnail>old</aidoc-thumbnail> B"
+            Text = "A <url>aurl:///missing</url><thumbnail>old</thumbnail> B"
         }
     ]);
 
     var read = await engine.ReadAsync(":main");
 
-    AssertEqual("A <aidoc-link>aidoc:///missing</aidoc-link> B", read);
+    AssertEqual("A <url>aurl:///missing</url><thumbnail>old</thumbnail> B", read);
 }
 
 static async Task InlineReadEmbedsShortLinkedContent()
 {
     var engine = new AurlEngine([
-        new AurlMapping { Type = "text", Path = "main", Text = "See <aidoc-link>aidoc:///child</aidoc-link>" },
+        new AurlMapping { Type = "text", Path = "main", Text = "See <url>aurl:///child</url>" },
         new AurlMapping { Type = "text", Path = "child", Text = "Small child" }
     ]);
 
     var read = await engine.ReadAsync(":main", new AurlReadOptions { Inline = true });
 
-    AssertEqual("See <aidoc-link>aidoc:///child</aidoc-link><aidoc-inline>Small child</aidoc-inline>", read);
+    AssertEqual("See <url>:child</url><inline>Small child</inline>", read);
+}
+
+static async Task LinkTagsUseCompactRefsAndResolveRelativePaths()
+{
+    var localEngine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "docs/main", Text = "See <url>/child</url> and <url>/../shared</url>" },
+        new AurlMapping { Type = "text", Path = "docs/child", Text = "<aurl-metadata><thumbnail>child thumb</thumbnail></aurl-metadata>\nChild" },
+        new AurlMapping { Type = "text", Path = "shared", Text = "<aurl-metadata><thumbnail>shared thumb</thumbnail></aurl-metadata>\nShared" }
+    ]);
+
+    var localRead = await localEngine.ReadAsync(":docs/main");
+
+    AssertEqual("See <url>:docs/child</url><thumbnail>child thumb</thumbnail> and <url>:shared</url><thumbnail>shared thumb</thumbnail>", localRead);
+
+    var authEngine = new AurlEngine([
+        new AurlMapping { Auth = "team", Type = "text", Path = "docs/main", Text = "See <url>/child</url>" },
+        new AurlMapping { Auth = "team", Type = "text", Path = "docs/child", Text = "<aurl-metadata><thumbnail>team thumb</thumbnail></aurl-metadata>\nChild" }
+    ]);
+
+    var authRead = await authEngine.ReadAsync("team/docs/main");
+
+    AssertEqual("See <url>team/docs/child</url><thumbnail>team thumb</thumbnail>", authRead);
+
+    var normalEngine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = "See <url>child</url>" },
+        new AurlMapping { Auth = "child", Type = "text", Path = string.Empty, Text = "<aurl-metadata><thumbnail>auth thumb</thumbnail></aurl-metadata>\nChild auth" }
+    ]);
+
+    var normalRead = await normalEngine.ReadAsync(":main");
+
+    AssertEqual("See <url>child</url><thumbnail>auth thumb</thumbnail>", normalRead);
+}
+
+static async Task SelfClosingLinkTagsProcessReferences()
+{
+    var engine = new AurlEngine([
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "docs/main",
+            Text = "A <url /child/> B <url :shared/> C <url />"
+        },
+        new AurlMapping { Type = "text", Path = "docs/child", Text = "<aurl-metadata><thumbnail>child</thumbnail></aurl-metadata>\nChild" },
+        new AurlMapping { Type = "text", Path = "shared", Text = "<aurl-metadata><thumbnail>shared</thumbnail></aurl-metadata>\nShared" }
+    ]);
+
+    var read = await engine.ReadAsync(":docs/main");
+
+    AssertEqual("A <url :docs/child/><thumbnail>child</thumbnail> B <url :shared/><thumbnail>shared</thumbnail> C <url />", read);
+}
+
+static async Task GeneratedInlineAndThumbnailOutputCollapsesLineBreaks()
+{
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = "See <url>aurl:///child</url>" },
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "child",
+            Text = "Line one\r\nLine two\r\n<url>aurl:///thumb</url>"
+        },
+        new AurlMapping
+        {
+            Type = "text",
+            Path = "thumb",
+            Text = "<aurl-metadata><thumbnail>thumb\r\ntext</thumbnail></aurl-metadata>\nBody"
+        }
+    ]);
+
+    var read = await engine.ReadAsync(":main", new AurlReadOptions { Inline = true });
+
+    AssertEqual("See <url>:child</url><inline>Line one Line two <url>:thumb</url></inline>", read);
 }
 
 static async Task DefaultReadLimitsThumbnailsPerOutput()
@@ -324,7 +429,7 @@ static async Task DefaultReadLimitsThumbnailsPerOutput()
         {
             Type = "text",
             Path = "main",
-            Text = string.Join(' ', Enumerable.Range(1, 21).Select(index => $"aidoc:///child{index}"))
+            Text = string.Join(' ', Enumerable.Range(1, 21).Select(index => $"aurl:///child{index}"))
         }
     };
 
@@ -332,15 +437,29 @@ static async Task DefaultReadLimitsThumbnailsPerOutput()
     {
         Type = "text",
         Path = $"child{index}",
-        Text = $"<aidoc-metadata><thumbnail>thumb {index}</thumbnail></aidoc-metadata>\nBody {index}"
+        Text = $"<aurl-metadata><thumbnail>thumb {index}</thumbnail></aurl-metadata>\nBody {index}"
     }));
 
     var engine = new AurlEngine(mappings);
     var read = await engine.ReadAsync(":main");
 
-    AssertEqual(20, CountOccurrences(read, "<aidoc-thumbnail>"));
-    AssertEqual(true, read.Contains("<aidoc-link>aidoc:///child21</aidoc-link>", StringComparison.Ordinal));
-    AssertEqual(false, read.Contains("<aidoc-thumbnail>thumb 21</aidoc-thumbnail>", StringComparison.Ordinal));
+    AssertEqual(20, CountOccurrences(read, "<thumbnail>"));
+    AssertEqual(true, read.Contains("aurl:///child21", StringComparison.Ordinal));
+    AssertEqual(false, read.Contains("<thumbnail>thumb 21</thumbnail>", StringComparison.Ordinal));
+}
+
+static async Task ReadLimitsLinkInspectionsPerCall()
+{
+    var engine = new AurlEngine([
+        new AurlMapping { Type = "text", Path = "main", Text = "aurl:///a aurl:///b aurl:///c" },
+        new AurlMapping { Type = "text", Path = "a", Text = "<aurl-metadata><thumbnail>A</thumbnail></aurl-metadata>\nA body" },
+        new AurlMapping { Type = "text", Path = "b", Text = "<aurl-metadata><thumbnail>B</thumbnail></aurl-metadata>\nB body" },
+        new AurlMapping { Type = "text", Path = "c", Text = "<aurl-metadata><thumbnail>C</thumbnail></aurl-metadata>\nC body" }
+    ]);
+
+    var read = await engine.ReadAsync(":main", new AurlReadOptions { MaxLinkInspections = 2 });
+
+    AssertEqual("aurl:///a<thumbnail>A</thumbnail> aurl:///b<thumbnail>B</thumbnail> aurl:///c", read);
 }
 
 static async Task DeleteRemovesFileAndDirectoryChildContent()

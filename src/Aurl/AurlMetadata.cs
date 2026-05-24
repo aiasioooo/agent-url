@@ -1,6 +1,6 @@
 namespace Aurl;
 
-public sealed class AidocMetadata
+public sealed class AurlMetadata
 {
     public string? Thumbnail { get; init; }
 }

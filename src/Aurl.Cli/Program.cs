@@ -55,14 +55,14 @@ static async Task MainAsync(string[] args)
 
     if (command == "map")
     {
-        PrintJson(await MapAsync(rest));
+        PrintMapResult(await MapAsync(rest));
         return;
     }
 
     if (command == "unmap")
     {
         var unmapArgs = ParseConfigOptions(rest);
-        PrintJson(await UnmapAsync(unmapArgs));
+        PrintUnmapResult(await UnmapAsync(unmapArgs));
         return;
     }
 
@@ -73,6 +73,10 @@ static async Task MainAsync(string[] args)
     if (command == "explain")
     {
         PrintJson(engine.Explain(RequireRef(commandArgs.Args)));
+    }
+    else if (command == "list")
+    {
+        PrintMappings(config.Mappings);
     }
     else if (command == "read")
     {
@@ -150,7 +154,7 @@ static ReadCommandArgs ParseReadOptions(string[] args)
         {
             options.Inline = false;
         }
-        else if (value is "--inline-max-chars" or "--inline-max-words" or "--max-inline" or "--max-thumbnails" or
+        else if (value is "--inline-max-chars" or "--inline-max-words" or "--max-inline" or "--max-thumbnails" or "--max-link-inspections" or
                  "--thumbnail-max-chars" or "--thumbnail-max-words" or "--max-inline-thumbnails")
         {
             if (index + 1 >= args.Length || !int.TryParse(args[index + 1], out var number) || number < 0)
@@ -204,13 +208,17 @@ static void ApplyReadNumberOption(AurlReadOptions options, string name, int valu
     {
         options.MaxInlineThumbnails = value;
     }
+    else if (name == "--max-link-inspections")
+    {
+        options.MaxLinkInspections = value;
+    }
 }
 
-static async Task<object> MapAsync(string[] args)
+static async Task<MapCommandResult> MapAsync(string[] args)
 {
     if (args.Length < 3)
     {
-        throw new AurlException("missing-argument", "usage: aurl map <file|dir> <path> <target> [--write] [--config <path>]");
+        throw new AurlException("missing-argument", "usage: aurl map <file|dir> <local-ref> <target> [--write] [--config <path>]");
     }
 
     var type = args[0];
@@ -219,7 +227,8 @@ static async Task<object> MapAsync(string[] args)
         throw new AurlException("invalid-input", "map type must be file or dir");
     }
 
-    var logicalPath = AurlParser.NormalizeLogicalPath(args[1]);
+    var reference = ParseLocalMapReference(args[1]);
+    var logicalPath = reference.Path;
     var target = Path.GetFullPath(args[2]);
     var write = false;
     var configArgs = new List<string>();
@@ -252,9 +261,7 @@ static async Task<object> MapAsync(string[] args)
     var options = ParseConfigOptions(configArgs.ToArray()).Options;
     var config = await LoadCliConfigForWriteAsync(options);
     var mappings = config.Mappings.ToList();
-    var existingIndex = mappings.FindIndex(mapping =>
-        mapping.Auth is null &&
-        string.Equals(AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty), logicalPath, StringComparison.Ordinal));
+    var existingIndex = mappings.FindIndex(mapping => MatchesReference(mapping, reference));
     var next = new AurlMapping
     {
         Type = type,
@@ -275,26 +282,15 @@ static async Task<object> MapAsync(string[] args)
     _ = new AurlEngine(mappings);
     await AurlConfig.SaveAsync(config.Path, mappings);
 
-    return new
-    {
-        config = config.Path,
-        scope = FormatScope(options.Scope),
-        type,
-        path = logicalPath,
-        target,
-        write,
-        updated = existingIndex != -1
-    };
+    return new MapCommandResult(config.Path, FormatScope(options.Scope), type, logicalPath, target, write, existingIndex != -1);
 }
 
-static async Task<object> UnmapAsync(ParsedArgs args)
+static async Task<UnmapCommandResult> UnmapAsync(ParsedArgs args)
 {
     var reference = AurlParser.Parse(RequireRef(args.Args));
     var config = await LoadCliConfigAsync(args.Options);
     var mappings = config.Mappings.ToList();
-    var existingIndex = mappings.FindIndex(mapping =>
-        string.Equals(mapping.Auth, reference.Auth, StringComparison.Ordinal) &&
-        string.Equals(AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty), reference.Path, StringComparison.Ordinal));
+    var existingIndex = mappings.FindIndex(mapping => MatchesReference(mapping, reference));
 
     if (existingIndex == -1)
     {
@@ -305,16 +301,63 @@ static async Task<object> UnmapAsync(ParsedArgs args)
     mappings.RemoveAt(existingIndex);
     await AurlConfig.SaveAsync(config.Path, mappings);
 
-    return new
+    return new UnmapCommandResult(
+        config.Path,
+        FormatScope(args.Options.Scope),
+        reference.Href,
+        removed.Type ?? string.Empty,
+        reference.Path,
+        reference.Auth);
+}
+
+static AurlReference ParseLocalMapReference(string input)
+{
+    var reference = AurlParser.Parse(input);
+    if (!reference.IsLocal)
     {
-        config = config.Path,
-        scope = FormatScope(args.Options.Scope),
-        href = reference.Href,
-        type = removed.Type,
-        path = reference.Path,
-        auth = reference.Auth,
-        removed = true
-    };
+        throw new AurlException("invalid-input", "file and directory mappings must use a local reference such as :docs/readme or aurl:///docs/readme");
+    }
+
+    if (reference.Path.Length == 0)
+    {
+        throw new AurlException("invalid-input", "mapping path cannot be empty");
+    }
+
+    if (reference.QueryString.Length > 0 || reference.Fragment.Length > 0)
+    {
+        throw new AurlException("invalid-input", "mapping references cannot include query parameters or fragments");
+    }
+
+    return reference;
+}
+
+static bool MatchesReference(AurlMapping mapping, AurlReference reference)
+{
+    if (string.Equals(mapping.Auth, reference.Auth, StringComparison.Ordinal) &&
+        string.Equals(AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty), reference.Path, StringComparison.Ordinal))
+    {
+        return true;
+    }
+
+    return reference.IsLocal && IsLegacyLocalShorthandPath(mapping, reference.Path);
+}
+
+static bool IsLegacyLocalShorthandPath(AurlMapping mapping, string path)
+{
+    if (mapping.Auth is not null || string.IsNullOrWhiteSpace(mapping.Path) || !mapping.Path.StartsWith(':'))
+    {
+        return false;
+    }
+
+    try
+    {
+        var parsed = AurlParser.Parse(mapping.Path);
+        return parsed.IsLocal && parsed.Path == path;
+    }
+    catch (AurlException)
+    {
+        return false;
+    }
 }
 
 
@@ -401,6 +444,65 @@ static void PrintJson(object value)
     Console.WriteLine(JsonSerializer.Serialize(value, options));
 }
 
+static void PrintMapResult(MapCommandResult result)
+{
+    var action = result.Updated ? "updated" : "mapped";
+    var writable = result.Write ? " writable" : string.Empty;
+    Console.WriteLine($"{action} {result.Type} :{result.Path} -> {result.Target}{writable}");
+}
+
+static void PrintUnmapResult(UnmapCommandResult result)
+{
+    Console.WriteLine($"unmapped {FormatReference(result.Auth, result.Path)}");
+}
+
+static void PrintMappings(IReadOnlyList<AurlMapping> mappings)
+{
+    if (mappings.Count == 0)
+    {
+        Console.WriteLine("(no mappings)");
+        return;
+    }
+
+    foreach (var mapping in mappings.OrderBy(item => item.Auth ?? string.Empty, StringComparer.Ordinal)
+        .ThenBy(item => item.Path ?? string.Empty, StringComparer.Ordinal))
+    {
+        var logicalPath = AurlParser.NormalizeLogicalPath(mapping.Path ?? string.Empty);
+        var reference = FormatReference(mapping.Auth, logicalPath);
+        var type = mapping.Type ?? string.Empty;
+        var writable = mapping.Write == true ? " rw" : string.Empty;
+        var target = FormatMappingTarget(mapping);
+        Console.WriteLine($"{reference}\t{type}{writable}\t{target}");
+    }
+}
+
+static string FormatReference(string? auth, string path)
+{
+    if (auth is null)
+    {
+        return $":{path}";
+    }
+
+    return path.Length == 0 ? auth : $"{auth}/{path}";
+}
+
+static string FormatMappingTarget(AurlMapping mapping)
+{
+    return mapping.Type switch
+    {
+        "file" or "dir" => mapping.Target ?? string.Empty,
+        "url" => mapping.Url ?? string.Empty,
+        "text" => FormatTextPreview(mapping.Text ?? string.Empty),
+        _ => string.Empty
+    };
+}
+
+static string FormatTextPreview(string value)
+{
+    var normalized = string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    return normalized.Length <= 60 ? normalized : $"{normalized[..60]}...";
+}
+
 static void PrintHelp()
 {
     Console.WriteLine("""
@@ -408,8 +510,9 @@ static void PrintHelp()
       aurl <command> [options]
 
     Commands:
-      parse     Parse an aidoc reference.
+      parse     Parse an aurl reference.
       explain   Explain how a reference resolves through mappings.
+      list      List configured mappings.
       read      Read resolved content, processed by default.
       write     Write text to a resolved target.
       delete    Delete resolved writable content.
@@ -434,7 +537,7 @@ static void PrintCommandHelp(string command)
         Usage:
           aurl parse <ref>
 
-        Parse an aidoc reference and print its normalized fields as JSON.
+        Parse an aurl reference and print its normalized fields as JSON.
         """);
     }
     else if (command == "explain")
@@ -454,9 +557,19 @@ static void PrintCommandHelp(string command)
           aurl read <ref> [--raw] [--metadata] [--inline] [read limits] [--local|--config <path>]
 
         Read resolved content from a file, directory child, text mapping, or URL mapping.
-        Default output is processed: metadata is stripped and aidoc links are expanded.
+        Default output is processed: metadata is stripped and aurl links are expanded.
         --raw strips/parses only metadata and returns the body without link expansion.
         --raw --metadata returns exact provider text.
+        Uses the machine-global config by default.
+        """);
+    }
+    else if (command == "list")
+    {
+        Console.WriteLine("""
+        Usage:
+          aurl list [--local|--config <path>]
+
+        List mappings from YAML config.
         Uses the machine-global config by default.
         """);
     }
@@ -487,10 +600,11 @@ static void PrintCommandHelp(string command)
     {
         Console.WriteLine("""
         Usage:
-          aurl map file <path> <target> [--write] [--local|--config <path>]
-          aurl map dir <path> <target> [--write] [--local|--config <path>]
+          aurl map file <local-ref> <target> [--write] [--local|--config <path>]
+          aurl map dir <local-ref> <target> [--write] [--local|--config <path>]
 
         Add or update a local/no-auth file or directory mapping in YAML config.
+        The mapping reference must be local, such as :docs/readme or aurl:///docs/readme.
         Uses the machine-global config by default. Use --local for current-directory config.
         """);
     }
@@ -526,3 +640,20 @@ internal sealed record ConfigOptions(ConfigScope Scope, string? Path);
 internal sealed record ParsedArgs(string[] Args, ConfigOptions Options);
 
 internal sealed record ReadCommandArgs(string Reference, AurlReadOptions Options);
+
+internal sealed record MapCommandResult(
+    string Config,
+    string Scope,
+    string Type,
+    string Path,
+    string Target,
+    bool Write,
+    bool Updated);
+
+internal sealed record UnmapCommandResult(
+    string Config,
+    string Scope,
+    string Href,
+    string Type,
+    string Path,
+    string? Auth);

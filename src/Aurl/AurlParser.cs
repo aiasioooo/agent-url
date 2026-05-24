@@ -5,7 +5,7 @@ namespace Aurl;
 
 public static partial class AurlParser
 {
-    private const string AidocScheme = "aidoc://";
+    private const string AurlScheme = "aurl://";
 
     public static AurlReference Parse(string input)
     {
@@ -17,9 +17,9 @@ public static partial class AurlParser
         var raw = input.Trim();
         ParsedReference parsed;
 
-        if (raw.StartsWith(AidocScheme, StringComparison.Ordinal))
+        if (raw.StartsWith(AurlScheme, StringComparison.Ordinal))
         {
-            parsed = ParseAidocUrl(raw);
+            parsed = ParseAurlUrl(raw);
         }
         else if (raw.StartsWith("://", StringComparison.Ordinal))
         {
@@ -49,7 +49,7 @@ public static partial class AurlParser
             QueryString = parsed.QueryString,
             Fragment = parsed.Fragment,
             IsLocal = auth is null,
-            Href = FormatAidocHref(auth, normalizedPath, parsed.QueryString, parsed.Fragment)
+            Href = FormatAurlHref(auth, normalizedPath, parsed.QueryString, parsed.Fragment)
         };
     }
 
@@ -83,6 +83,11 @@ public static partial class AurlParser
                 throw new AurlException("invalid-path", $"invalid logical path segment: {decoded}");
             }
 
+            if (decoded.StartsWith(':'))
+            {
+                throw new AurlException("invalid-path", $"invalid logical path segment: {decoded}");
+            }
+
             normalizedSegments.Add(decoded);
         }
 
@@ -91,14 +96,14 @@ public static partial class AurlParser
 
     public static bool SameAuth(string? left, string? right) => left == right;
 
-    private static ParsedReference ParseAidocUrl(string raw)
+    private static ParsedReference ParseAurlUrl(string raw)
     {
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri))
         {
-            throw new AurlException("invalid-url", $"invalid aidoc URL: {raw}");
+            throw new AurlException("invalid-url", $"invalid aurl URL: {raw}");
         }
 
-        if (!string.Equals(uri.Scheme, "aidoc", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(uri.Scheme, "aurl", StringComparison.OrdinalIgnoreCase))
         {
             throw new AurlException("unsupported-scheme", $"unsupported URL scheme: {uri.Scheme}");
         }
@@ -203,7 +208,7 @@ public static partial class AurlParser
         }
     }
 
-    private static string FormatAidocHref(string? auth, string path, string queryString, string fragment)
+    private static string FormatAurlHref(string? auth, string path, string queryString, string fragment)
     {
         var encodedPath = string.Join('/', path
             .Split('/', StringSplitOptions.RemoveEmptyEntries)
@@ -212,12 +217,12 @@ public static partial class AurlParser
 
         if (auth is null)
         {
-            builder.Append("aidoc:///");
+            builder.Append("aurl:///");
             builder.Append(encodedPath);
         }
         else
         {
-            builder.Append("aidoc://");
+            builder.Append("aurl://");
             builder.Append(auth);
             if (encodedPath.Length > 0)
             {

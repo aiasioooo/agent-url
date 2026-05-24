@@ -4,10 +4,10 @@ namespace Aurl;
 
 public static class AurlContentParser
 {
-    private const string MetadataStart = "<aidoc-metadata";
-    private const string MetadataEnd = "</aidoc-metadata>";
+    private const string MetadataStart = "<aurl-metadata";
+    private const string MetadataEnd = "</aurl-metadata>";
 
-    public static AidocContent Parse(string content)
+    public static AurlContent Parse(string content)
     {
         if (content is null)
         {
@@ -16,9 +16,9 @@ public static class AurlContentParser
 
         if (!StartsWithMetadataBlock(content))
         {
-            return new AidocContent
+            return new AurlContent
             {
-                Metadata = new AidocMetadata(),
+                Metadata = new AurlMetadata(),
                 Content = content,
                 HasMetadata = false
             };
@@ -27,7 +27,7 @@ public static class AurlContentParser
         var endIndex = content.IndexOf(MetadataEnd, StringComparison.Ordinal);
         if (endIndex == -1)
         {
-            throw new AurlException("invalid-input", "aidoc metadata block is missing its closing tag");
+            throw new AurlException("invalid-input", "aurl metadata block is missing its closing tag");
         }
 
         var blockEnd = endIndex + MetadataEnd.Length;
@@ -35,7 +35,7 @@ public static class AurlContentParser
         var metadata = ParseMetadataBlock(block);
         var bodyStart = SkipSingleLineBreak(content, blockEnd);
 
-        return new AidocContent
+        return new AurlContent
         {
             Metadata = metadata,
             Content = content[bodyStart..],
@@ -59,17 +59,17 @@ public static class AurlContentParser
         return next is '>' or ' ' or '\t' or '\r' or '\n';
     }
 
-    private static AidocMetadata ParseMetadataBlock(string block)
+    private static AurlMetadata ParseMetadataBlock(string block)
     {
         try
         {
             var document = XDocument.Parse(block, LoadOptions.PreserveWhitespace);
-            if (document.Root?.Name.LocalName != "aidoc-metadata")
+            if (document.Root?.Name.LocalName != "aurl-metadata")
             {
-                throw new AurlException("invalid-input", "metadata root must be aidoc-metadata");
+                throw new AurlException("invalid-input", "metadata root must be aurl-metadata");
             }
 
-            return new AidocMetadata
+            return new AurlMetadata
             {
                 Thumbnail = document.Root.Element("thumbnail")?.Value
             };
@@ -80,7 +80,7 @@ public static class AurlContentParser
         }
         catch (Exception error) when (error is System.Xml.XmlException or InvalidOperationException)
         {
-            throw new AurlException("invalid-input", $"invalid aidoc metadata XML: {error.Message}");
+            throw new AurlException("invalid-input", $"invalid aurl metadata XML: {error.Message}");
         }
     }
 

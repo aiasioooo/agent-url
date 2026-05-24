@@ -1,8 +1,8 @@
-# aidoc / aurl
+# aurl
 
-`aidoc` is a logical document URL protocol.
+`aurl` is a logical document URL protocol.
 
-`aurl` is a client/runtime for resolving those URLs through an explicit mapping table. An `aidoc` path never means a filesystem path by itself. It only has meaning if the client has a matching mapping.
+`aurl` is a client/runtime for resolving those URLs through an explicit mapping table. An `aurl` path never means a filesystem path by itself. It only has meaning if the client has a matching mapping.
 
 ## References
 
@@ -12,7 +12,7 @@ Local/no-auth references:
 
 ```text
 :docs
-aidoc:///docs
+aurl:///docs
 ```
 
 These two forms are equivalent.
@@ -21,7 +21,7 @@ Authenticated references:
 
 ```text
 auth/docs
-aidoc://auth/docs
+aurl://auth/docs
 ```
 
 These two forms are equivalent.
@@ -30,7 +30,7 @@ Auth with no path:
 
 ```text
 auth
-aidoc://auth
+aurl://auth
 ```
 
 These two forms are equivalent.
@@ -38,9 +38,9 @@ These two forms are equivalent.
 Trailing slashes are allowed and normalized away:
 
 ```text
-aidoc:///docs/
-aidoc://auth/docs/
-aidoc://auth/
+aurl:///docs/
+aurl://auth/docs/
+aurl://auth/
 ```
 
 ## Parsing
@@ -56,11 +56,11 @@ Parsing produces:
 Rules:
 
 - `:<path>` means local/no-auth.
-- `aidoc:///<path>` means local/no-auth.
+- `aurl:///<path>` means local/no-auth.
 - `<auth>` means auth with no path.
 - `<auth>/<path>` means auth with path.
-- `aidoc://<auth>` means auth with no path.
-- `aidoc://<auth>/<path>` means auth with path.
+- `aurl://<auth>` means auth with no path.
+- `aurl://<auth>/<path>` means auth with path.
 - Query parameters and fragments are not part of mapping lookup.
 - Other URL schemes are invalid unless a specific client command supports them separately.
 
@@ -84,14 +84,15 @@ Recommended rules:
 - Use `/` as the only separator.
 - Reject empty path segments.
 - Reject `.` and `..` segments.
+- Reject path segments that start with `:`.
 - Decode percent-encoded path segments.
 
 Examples:
 
 ```text
-aidoc:///docs/file1      -> path docs/file1
+aurl:///docs/file1      -> path docs/file1
 :docs/file1             -> path docs/file1
-aidoc://auth/docs/file1 -> auth auth, path docs/file1
+aurl://auth/docs/file1 -> auth auth, path docs/file1
 ```
 
 ## Mapping Model
@@ -192,19 +193,19 @@ URL target:
 Content may start with an XML metadata block:
 
 ```xml
-<aidoc-metadata>
-  <thumbnail>thumb.png</thumbnail>
-</aidoc-metadata>
+<aurl-metadata>
+  <thumbnail>this is a summary</thumbnail>
+</aurl-metadata>
 Actual content starts here.
 ```
 
-When the block exists at the start of content, metadata is parsed from the XML and actual content begins at the start of the next line after the closing `</aidoc-metadata>` tag.
+When the block exists at the start of content, metadata is parsed from the XML and actual content begins at the start of the next line after the closing `</aurl-metadata>` tag.
 
 For now, supported metadata fields are:
 
 - `thumbnail`: text value from the `<thumbnail>` element
 
-If content does not start with `<aidoc-metadata>`, no metadata is parsed and the whole input is treated as actual content.
+If content does not start with `<aurl-metadata>`, no metadata is parsed and the whole input is treated as actual content.
 
 The C# library exposes this through `AurlContentParser.Parse(content)` and `AurlEngine.ReadContentAsync(ref)`.
 
@@ -216,7 +217,7 @@ Reads have three output modes:
 - Raw: process only metadata before returning it.
 - Raw with metadata: return exact provider text.
 
-Default read mode parses and removes a leading metadata block, removes generated `<aidoc-inline>` and `<aidoc-thumbnail>` blocks, then expands aidoc links.
+Default read mode parses and removes a leading metadata block, then expands aurl links.
 
 Raw mode parses and removes only the leading metadata block. It does not expand links and does not remove generated inline or thumbnail blocks.
 
@@ -230,53 +231,74 @@ await engine.ReadAsync(":doc", new AurlReadOptions { Raw = true }); // metadata-
 await engine.ReadAsync(":doc", new AurlReadOptions { Raw = true, IncludeMetadata = true }); // provider text
 ```
 
-The same options can be supplied through query parameters:
+From the CLI, use read flags:
 
 ```text
-:doc?raw=true
-:doc?raw=true&metadata=true
-:doc?inline=true&max-inline=2
+aurl read :doc --raw
+aurl read :doc --raw --metadata
+aurl read :doc --inline --max-inline 2
 ```
 
-Supported read parameters:
+Supported CLI read flags:
 
-- `raw`
-- `metadata`
-- `inline`
-- `inline-max-chars`
-- `inline-max-words`
-- `max-inline`
-- `thumbnail-max-chars`
-- `thumbnail-max-words`
-- `max-thumbnails`
-- `max-inline-thumbnails`
+- `--raw`
+- `--metadata`
+- `--inline`
+- `--no-inline`
+- `--inline-max-chars`
+- `--inline-max-words`
+- `--max-inline`
+- `--thumbnail-max-chars`
+- `--thumbnail-max-words`
+- `--max-thumbnails`
+- `--max-inline-thumbnails`
+- `--max-link-inspections`
 
-Camel-case equivalents such as `inlineMaxChars` are also accepted.
+Query parameters remain part of the parsed reference but do not configure read processing.
 
 ## Link Processing
 
-During default processing, aidoc links are expanded when either form appears in content:
+During default processing, aurl links are expanded when either form appears in content:
 
 ```xml
-<aidoc-link>aidoc:///docs/file1</aidoc-link>
+<url>:docs/file1</url>
+<url :docs/file1/>
 ```
 
 ```text
-aidoc:///docs/file1
+aurl:///docs/file1
 ```
 
-Only explicit `aidoc://` URLs are auto-detected outside `<aidoc-link>`. Shorthand forms such as `:docs/file1` are valid references for the CLI/API, but are not auto-detected in free text.
+Inside `<url>`, references may be compact aurl refs, full `aurl://` refs, or relative paths. Only references that start with `/` are relative. Relative paths resolve against the current document path and are emitted as compact full refs by default.
 
-When a link can be parsed and read, the output contains a normalized link tag followed by generated content:
+Examples for a current document at `:docs/main`:
 
 ```xml
-<aidoc-link>aidoc:///docs/file1</aidoc-link><aidoc-thumbnail>preview</aidoc-thumbnail>
+<url>/child</url>       -> <url>:docs/child</url>
+<url /child/>           -> <url :docs/child/>
+<url>/../shared</url>   -> <url>:shared</url>
+<url :root/doc/>        -> <url :root/doc/>
+<url>child</url>        -> parsed normally as auth `child`, no path
+```
+
+Only explicit `aurl://` URLs are auto-detected outside `<url>`. Shorthand forms such as `:docs/file1` are valid references for the CLI/API and inside `<url>`, but are not auto-detected in free text.
+
+When an explicit `<url>` can be parsed and read, the output contains a normalized URL tag followed by generated content:
+
+```xml
+<url>:docs/file1</url><thumbnail>preview</thumbnail>
+```
+
+When a bare `aurl://` URL is found in text, it stays as a bare URL and generated content is appended after it:
+
+```text
+aurl:///docs/file1<thumbnail>preview</thumbnail>
 ```
 
 or, when inline mode is enabled and the linked content is short enough:
 
 ```xml
-<aidoc-link>aidoc:///docs/file1</aidoc-link><aidoc-inline>linked body</aidoc-inline>
+<url>:docs/file1</url><inline>linked body</inline>
 ```
 
 Default thresholds:
@@ -286,12 +308,13 @@ Default thresholds:
 - A link is inlineable when its metadata-stripped body is at most 350 characters and 60 words.
 - Thumbnails are trimmed to at most 20 words or 100 characters.
 - Default output shows at most 20 thumbnails.
-- Links inside inlined content can show thumbnails, but are not inlined recursively.
-- Inlined content can show at most 5 nested thumbnails by default.
+- Default processing inspects at most 50 links per read.
+- Links inside inlined content are not inlined recursively.
+- Link thumbnails inside inlined content are disabled by default. Set `--max-inline-thumbnails` above `0` to allow them.
 
-If a link inside `<aidoc-link>` is invalid, inaccessible, or unreadable, the original `<aidoc-link>` tag is preserved.
+If a link inside `<url>` is invalid, inaccessible, or unreadable, the original `<url>` tag is preserved.
 
-Default processing always removes existing generated `<aidoc-inline>` and `<aidoc-thumbnail>` blocks and their contents before producing output.
+Default processing preserves existing `<inline>` and `<thumbnail>` tags as normal content.
 
 ## Writes
 
@@ -348,7 +371,7 @@ Recommended error categories:
 
 Important invariants:
 
-- An `aidoc` path is never a filesystem path by itself.
+- An `aurl` path is never a filesystem path by itself.
 - Local/no-auth mode still uses mappings.
 - No mapping means no access.
 - Directory targets must prevent path traversal outside the mapped root.
@@ -363,19 +386,20 @@ The C# implementation exposes:
 ```text
 aurl parse <ref>
 aurl explain <ref> [--local|--config <path>]
+aurl list [--local|--config <path>]
 aurl read <ref> [--raw] [--metadata] [--inline] [--local|--config <path>]
 aurl write <ref> --text <text> [--local|--config <path>]
 aurl write <ref> --stdin [--local|--config <path>]
 aurl delete <ref> [--local|--config <path>]
-aurl map file <path> <target> [--write] [--local|--config <path>]
-aurl map dir <path> <target> [--write] [--local|--config <path>]
+aurl map file <local-ref> <target> [--write] [--local|--config <path>]
+aurl map dir <local-ref> <target> [--write] [--local|--config <path>]
 aurl unmap <ref> [--local|--config <path>]
 aurl help [command]
 ```
 
 Use `aurl --help`, `aurl <command> --help`, or `aurl help <command>` for command help.
 
-By default, the CLI uses the machine-global config at `%ProgramData%\aidoc-link\aurl.config.yaml`.
+By default, the CLI uses the machine-global config at `%ProgramData%\aurl\aurl.config.yaml`.
 
 Config scope options:
 
@@ -401,11 +425,33 @@ mappings:
 Create or update local file and directory mappings from PowerShell:
 
 ```powershell
-aurl map file docs/readme C:\A\docs\README.md
-aurl map dir docs C:\A\docs --write
+aurl map file :docs/readme C:\A\docs\README.md
+aurl map dir :docs C:\A\docs --write
 ```
 
-These commands write to the machine-global config by default. Add `--local` to write to the nearest local config, or create `aurl.config.yaml` in the current directory if neither exists. File and directory mappings are always local/no-auth, so use `:docs/readme` or `aidoc:///docs/readme` to access them.
+`map` prints a compact confirmation:
+
+```text
+mapped file :docs/readme -> C:\A\docs\README.md
+updated dir :docs -> C:\A\docs writable
+```
+
+These commands write to the machine-global config by default. Add `--local` to write to the nearest local config, or create `aurl.config.yaml` in the current directory if neither exists.
+
+File and directory mappings must use a canonical local reference such as `:docs/readme` or `aurl:///docs/readme`. The `:` prefix means local/no-auth and is not part of the stored path, so `:docs/readme` stores path `docs/readme`. Bare `docs/readme` is not local; it parses as auth `docs`, path `readme`, and is rejected for file/dir mappings.
+
+List configured mappings:
+
+```powershell
+aurl list
+```
+
+`list` prints one mapping per line:
+
+```text
+:docs	dir rw	C:\A\docs
+:docs/readme	file	C:\A\docs\README.md
+```
 
 Remove a mapping without deleting its target:
 
@@ -430,12 +476,12 @@ Delete behavior:
 Build Release after changes:
 
 ```powershell
-dotnet build AidocLink.slnx -c Release
+dotnet build Aurl.slnx -c Release
 ```
 
 Install or update the PowerShell-accessible `aurl` command:
 
 ```powershell
 dotnet pack src\Aurl.Cli\Aurl.Cli.csproj -c Release -o artifacts\package
-dotnet tool update --global AidocLink.Aurl --add-source artifacts\package
+dotnet tool update --global Aurl.Cli --add-source artifacts\package
 ```

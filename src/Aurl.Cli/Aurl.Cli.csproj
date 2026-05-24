@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\Aurl\Aurl.csproj" />
@@ -11,10 +11,10 @@
     <Nullable>enable</Nullable>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>aurl</ToolCommandName>
-    <PackageId>AidocLink.Aurl</PackageId>
-    <Version>0.1.4</Version>
-    <Authors>aidoc-link</Authors>
-    <Description>CLI for resolving aidoc logical document URLs.</Description>
+    <PackageId>Aurl.Cli</PackageId>
+    <Version>0.2.0</Version>
+    <Authors>aurl</Authors>
+    <Description>CLI for resolving aurl logical document URLs.</Description>
   </PropertyGroup>
 
 </Project>

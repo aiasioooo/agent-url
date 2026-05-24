@@ -179,7 +179,7 @@ public sealed class AurlEngine
         throw new AurlException("not-readable", $"unsupported mapping type: {resolution.Mapping.Type}");
     }
 
-    public async Task<AidocContent> ReadContentAsync(string input, CancellationToken cancellationToken = default)
+    public async Task<AurlContent> ReadContentAsync(string input, CancellationToken cancellationToken = default)
     {
         return AurlContentParser.Parse(await ReadRawAsync(input, cancellationToken));
     }
@@ -346,9 +346,8 @@ public sealed class AurlEngine
 
     private static AurlReadOptions BuildReadOptions(AurlReference reference, AurlReadOptions? options)
     {
-        var effective = options?.Clone() ?? new AurlReadOptions();
-        effective.ApplyQuery(reference);
-        return effective;
+        _ = reference;
+        return options?.Clone() ?? new AurlReadOptions();
     }
 
     private static bool IsDirParent(string parent, string child)

@@ -12,5 +12,5 @@ public sealed class AurlReadResult
 
     public required bool HasMetadata { get; init; }
 
-    public required AidocMetadata Metadata { get; init; }
+    public required AurlMetadata Metadata { get; init; }
 }

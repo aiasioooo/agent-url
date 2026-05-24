@@ -11,7 +11,7 @@ public sealed class AurlConfig
     public static string MachineGlobalPath =>
         System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "aidoc-link",
+            "aurl",
             ConfigNames[0]);
 
     public required string Path { get; init; }
